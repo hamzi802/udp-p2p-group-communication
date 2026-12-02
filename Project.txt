@@ -1,0 +1,25 @@
+Group communication applications such as chat tools and file-sharing systems are usually built on TCP and a central server. A central server is simple to build, but it is a single point of failure and a bottleneck. If it goes down, every user loses access, and all traffic must pass through it. Peer-to-peer (P2P) systems remove this dependency by letting every participant act as both client and server, and by spreading data across many machines. In this project, you will build such a system on top of UDP, which means you must also engineer the reliability that TCP normally provides.
+
+In this applied project, you are tasked with designing and developing a multi-party, UDP-based group communication application that supports any number of peers (at-least 4), with real-time chat and file sharing, and with no central server or central storage. The system should address the following core functionalities:
+
+•        Peer Discovery and Membership: Peers discover each other without a central server, using LAN broadcast/multicast or a bootstrap peer that is not required after joining. Every peer maintains an up-to-date list of active peers and detects when a peer joins, leaves, or crashes.
+
+•        Group Chat: Any peer can send messages to the whole group. Messages from the same sender must be delivered to every peer in order and without duplicates, even when packets are lost.
+
+•        Reliable Data Transfer over UDP: Since UDP provides no reliability, implement the notion of TCP-like reliability. However you can ignore the congestion control part.
+
+•        Distributed File Storage: At-least two shared files (at-least 2MB size or larger) are available to the group from each participant. Each file is split into fixed-size chunks that are stored across different peers, so that no single peer holds a complete file. Each chunk must be stored on at least two peers, so that one peer leaving does not cause data loss.
+
+•        File Availability at Joining: When a new peer joins, it receives the list of shared files and their chunk locations and takes over its share of chunk storage.
+
+•        Multi-Source Download: Any peer can download a complete shared file by fetching different chunks from at least two peers in parallel (You can even think of checking file’s integrity).
+
+•        Fault Tolerance: If a peer (file source) leaves or crashes during a download, the downloading peer switches to another replica and still completes the file.
+
+This would require you to do a complete study of the problem and read relevant literature (for example, how reliable protocols such as TCP work, How to achieve multi-flow (streams) communication on top of UDP, how P2P systems such as BitTorrent locate and distribute data). After getting requisite knowledge about the problem, you need to use all the knowledge which you have gathered during this course along with your programming and data structures courses to build the complete solution.
+
+In addition, you can add more features to your solution such as re-replication of lost chunks when a peer leaves, private (one-to-one) messages, encryption of chat and files etc.
+
+Protocol Design:
+
+Before writing code, design and document your own application-layer protocol. The specification must define every message type (e.g. JOIN, LEAVE, HEARTBEAT, CHAT, ACK, CHUNK_REQUEST, CHUNK_DATA), the header format with field sizes, byte order, a protocol version field, and the expected sequence of messages for each operation. Your implementation must follow this specification exactly, so that a peer written by another member of your group could interoperate with yours.
