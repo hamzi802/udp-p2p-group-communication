@@ -6,3 +6,7 @@ add_test(NAME filetransfer_scheduler COMMAND filetransfer_scheduler_test)
 add_executable(filetransfer_block_assembler_test test_block_assembler.cpp)
 target_link_libraries(filetransfer_block_assembler_test PRIVATE cn::filetransfer)
 add_test(NAME filetransfer_block_assembler COMMAND filetransfer_block_assembler_test)
+
+add_executable(filetransfer_output_writer_test test_output_writer.cpp)
+target_link_libraries(filetransfer_output_writer_test PRIVATE cn::filetransfer)
+add_test(NAME filetransfer_output_writer COMMAND filetransfer_output_writer_test)
