@@ -1,7 +1,11 @@
 add_library(cn_rudp STATIC
+    src/channel.cpp
     src/crc32.cpp
+    src/handshake.cpp
     src/packet.cpp
     src/protocol.cpp
+    src/session.cpp
+    src/validation.cpp
 )
 add_library(cn::rudp ALIAS cn_rudp)
 
