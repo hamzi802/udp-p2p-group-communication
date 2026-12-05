@@ -71,6 +71,22 @@ struct PeerLink {
     LinkStatus status       = LinkStatus::Alive;
     uint64_t last_heard_ms  = 0;
     std::array<ChannelState, 2> channels{};
+    uint8_t next_rr_stream  = 0;  // Round-robin stream alternation (0 or 1)
+
+    // Stage 8: builds an immediate ACK (or zero-window PROBE) for `stream`.
+    Packet buildAckPacket(uint32_t local_id, uint8_t stream, bool probe = false) const;
+
+    // Stage 7 + 8: feeds a validated reliable packet into `channels[stream]`, delivers
+    // consecutive in-order messages, and builds an immediate ACK on Accepted/Duplicate.
+    ReceivePacketResult handleReliableData(uint32_t local_id,
+                                             const ParsedDatagram& dgram,
+                                             std::vector<ReceivedMessage>& out_delivered,
+                                             Packet& out_ack,
+                                             bool& should_send_ack);
+
+    // Stage 9: dequeues the next packet to transmit across streams 0 and 1 in round-robin
+    // order (returns false if neither stream can send right now).
+    bool popNextPacketToSend(uint32_t local_id, uint64_t now_ms, Packet& out_packet);
 };
 
 // Stateful validation results (protocol.md section 7 steps 10-14).

@@ -41,6 +41,12 @@ target_compile_features(rudp_session_handshake_channel_tests PRIVATE cxx_std_17)
 target_compile_options(rudp_session_handshake_channel_tests PRIVATE -Wall -Wextra)
 add_test(NAME rudp_session_handshake_channel_tests COMMAND rudp_session_handshake_channel_tests)
 
+add_executable(rudp_window_ack_queue_tests window_ack_queue_tests.cpp)
+target_link_libraries(rudp_window_ack_queue_tests PRIVATE cn::rudp)
+target_compile_features(rudp_window_ack_queue_tests PRIVATE cxx_std_17)
+target_compile_options(rudp_window_ack_queue_tests PRIVATE -Wall -Wextra)
+add_test(NAME rudp_window_ack_queue_tests COMMAND rudp_window_ack_queue_tests)
+
 # Stage 0 prototype client/server executables
 add_executable(rudp_server ../src/server.cpp)
 target_link_libraries(rudp_server PRIVATE cn::rudp)

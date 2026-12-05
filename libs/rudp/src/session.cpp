@@ -209,6 +209,7 @@ PeerLink& SessionTable::installLink(uint32_t peer_id,
     link.last_heard_ms = now_ms;
     link.channels[0].reset();
     link.channels[1].reset();
+    link.next_rr_stream = 0;
     return link;
 }
 
@@ -221,7 +222,80 @@ bool SessionTable::markLinkFailed(uint32_t peer_id, LinkFailReason /*reason*/)
     link->status = LinkStatus::Failed;
     link->channels[0].reset();
     link->channels[1].reset();
+    link->next_rr_stream = 0;
     return true;
+}
+
+Packet PeerLink::buildAckPacket(uint32_t local_id, uint8_t stream, bool probe) const
+{
+    const uint8_t safe_stream = (stream == 0) ? 0 : 1;
+    const AckFields fields = channels[safe_stream].buildAckFields();
+
+    Packet ack;
+    ack.header.type             = PacketType::ACK;
+    ack.header.flags            = Flag::ACK_VALID | (probe ? Flag::PROBE : 0);
+    ack.header.stream           = safe_stream;
+    ack.header.window           = fields.window;
+    ack.header.sender_id        = local_id;
+    ack.header.sender_session   = local_session;
+    ack.header.receiver_session = remote_session;
+    ack.header.seq              = 0;
+    ack.header.ack              = fields.ack;
+    ack.header.sack             = fields.sack;
+    ack.header.payload_len      = 0;
+    return ack;
+}
+
+ReceivePacketResult PeerLink::handleReliableData(uint32_t local_id,
+                                                 const ParsedDatagram& dgram,
+                                                 std::vector<ReceivedMessage>& out_delivered,
+                                                 Packet& out_ack,
+                                                 bool& should_send_ack)
+{
+    should_send_ack = false;
+    if (dgram.header.stream > 1)
+        return ReceivePacketResult::OutOfWindow;
+
+    const ReceivePacketResult res = channels[dgram.header.stream].onReliableReceive(
+        dgram.header.seq, dgram.header.type, dgram.payload, dgram.payload_size, out_delivered);
+
+    if (res == ReceivePacketResult::Accepted || res == ReceivePacketResult::Duplicate) {
+        out_ack = buildAckPacket(local_id, dgram.header.stream, false);
+        should_send_ack = true;
+    }
+    return res;
+}
+
+bool PeerLink::popNextPacketToSend(uint32_t local_id, uint64_t now_ms, Packet& out_packet)
+{
+    if (status != LinkStatus::Alive)
+        return false;
+
+    const uint8_t first  = (next_rr_stream == 0) ? 0 : 1;
+    const uint8_t second = first ^ 1;
+
+    for (uint8_t stream : {first, second}) {
+        const InFlightPacket* sent = channels[stream].popNextToTransmit(now_ms);
+        if (sent != nullptr) {
+            out_packet = Packet{};
+            out_packet.header.type             = sent->type;
+            out_packet.header.flags            = Flag::RELIABLE;
+            out_packet.header.stream           = stream;
+            out_packet.header.window           = 0;
+            out_packet.header.sender_id        = local_id;
+            out_packet.header.sender_session   = local_session;
+            out_packet.header.receiver_session = remote_session;
+            out_packet.header.seq              = sent->seq;
+            out_packet.header.ack              = 0;
+            out_packet.header.sack             = 0;
+            out_packet.payload                 = sent->payload;
+            out_packet.header.payload_len      = static_cast<uint16_t>(out_packet.payload.size());
+
+            next_rr_stream = stream ^ 1;
+            return true;
+        }
+    }
+    return false;
 }
 
 AcceptResult SessionTable::acceptPacket(const ParsedDatagram& datagram,
