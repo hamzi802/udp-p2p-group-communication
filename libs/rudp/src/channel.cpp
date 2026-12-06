@@ -19,6 +19,9 @@ void ChannelState::reset()
     recv_head_      = 0;
     buffered_count_ = 0;
 
+    zero_window_probing_ = false;
+    next_probe_ms_       = 0;
+
     send_queue_.clear();
     in_flight_.clear();
 }
@@ -129,18 +132,34 @@ AckFields ChannelState::buildAckFields() const
     return fields;
 }
 
-bool ChannelState::processAck(uint32_t ack,
-                              uint32_t sack,
-                              uint16_t advertised_window,
-                              uint32_t* newly_sacked_out)
+bool ChannelState::processAckInternal(uint32_t ack,
+                                        uint32_t sack,
+                                        uint16_t advertised_window,
+                                        uint64_t now_ms,
+                                        uint64_t rto_ms,
+                                        RttEstimator* rtt,
+                                        std::vector<const InFlightPacket*>* out_fast_retransmits,
+                                        uint32_t* newly_sacked_out)
 {
     if (!isAckValid(ack, sack))
         return false;
 
-    peer_window = std::min<uint16_t>(advertised_window, WINDOW_MAX);
+    bool have_rtt_sample = false;
+    uint64_t best_sent_at_ms = 0;
+    auto considerRtt = [&](const InFlightPacket& pkt) {
+        // Karn's rule: only sample packets that were never retransmitted.
+        if (rtt != nullptr && !pkt.retransmitted && now_ms >= pkt.sent_at_ms) {
+            if (!have_rtt_sample || pkt.sent_at_ms > best_sent_at_ms) {
+                have_rtt_sample = true;
+                best_sent_at_ms = pkt.sent_at_ms;
+            }
+        }
+    };
 
     // 1. Free cumulatively acknowledged packets (< ack) from the front of in_flight_.
     while (!in_flight_.empty() && seqBefore(in_flight_.front().seq, ack)) {
+        if (!in_flight_.front().sacked)
+            considerRtt(in_flight_.front());
         in_flight_.pop_front();
     }
     if (seqAfter(ack, send_una))
@@ -155,6 +174,7 @@ bool ChannelState::processAck(uint32_t ack,
             const uint32_t diff = pkt.seq - ack;
             if (diff >= 1 && diff <= 31 && (sack & (1u << (diff - 1))) != 0) {
                 if (!pkt.sacked) {
+                    considerRtt(pkt);
                     pkt.sacked = true;
                     pkt.payload.clear(); // free payload memory once SACKed
                     ++newly_sacked;
@@ -163,10 +183,79 @@ bool ChannelState::processAck(uint32_t ack,
         }
     }
 
+    if (rtt != nullptr && have_rtt_sample)
+        rtt->addSample(now_ms - best_sent_at_ms);
+
+    // 3. Flow-control window & zero-window probing state (Stage 12).
+    const uint16_t new_win = std::min<uint16_t>(advertised_window, WINDOW_MAX);
+    const uint64_t active_rto = (rtt != nullptr) ? rtt->rtoMs() : rto_ms;
+    if (new_win == 0) {
+        if (peer_window != 0 || !zero_window_probing_) {
+            zero_window_probing_ = true;
+            next_probe_ms_ = now_ms + active_rto;
+        }
+    } else {
+        zero_window_probing_ = false;
+        next_probe_ms_ = 0;
+    }
+    peer_window = new_win;
+
+    // 4. Fast retransmit (Stage 11): if >= FAST_RETX_DUP later packets are SACKed,
+    //    retransmit an earlier unacknowledged packet once.
+    if (out_fast_retransmits != nullptr && newly_sacked > 0) {
+        uint32_t later_sacked = 0;
+        for (const auto& pkt : in_flight_) {
+            if (pkt.sacked)
+                ++later_sacked;
+        }
+        for (auto& pkt : in_flight_) {
+            if (pkt.sacked) {
+                --later_sacked;
+            } else if (!pkt.fast_retx && later_sacked >= FAST_RETX_DUP) {
+                pkt.fast_retx     = true;
+                pkt.retransmitted = true;
+                pkt.last_sent_ms  = now_ms;
+                out_fast_retransmits->push_back(&pkt);
+            }
+        }
+    }
+
     if (newly_sacked_out != nullptr)
         *newly_sacked_out = newly_sacked;
 
     return true;
+}
+
+bool ChannelState::processAck(uint32_t ack,
+                              uint32_t sack,
+                              uint16_t advertised_window,
+                              uint32_t* newly_sacked_out)
+{
+    return processAckInternal(ack, sack, advertised_window, 0, RTO_INIT_MS,
+                              nullptr, nullptr, newly_sacked_out);
+}
+
+bool ChannelState::processAckWithRecovery(uint32_t ack,
+                                          uint32_t sack,
+                                          uint16_t advertised_window,
+                                          uint64_t now_ms,
+                                          RttEstimator& rtt,
+                                          std::vector<const InFlightPacket*>& out_fast_retransmits,
+                                          uint32_t* newly_sacked_out)
+{
+    return processAckInternal(ack, sack, advertised_window, now_ms, rtt.rtoMs(),
+                              &rtt, &out_fast_retransmits, newly_sacked_out);
+}
+
+bool ChannelState::isProbeDue(uint64_t now_ms) const
+{
+    return peer_window == 0 && zero_window_probing_ && now_ms >= next_probe_ms_;
+}
+
+void ChannelState::scheduleNextProbe(uint64_t now_ms, uint64_t rto_ms)
+{
+    zero_window_probing_ = true;
+    next_probe_ms_ = now_ms + rto_ms;
 }
 
 EnqueueResult ChannelState::enqueueSend(uint8_t type, std::vector<uint8_t> payload)

@@ -4,6 +4,7 @@ add_library(cn_rudp STATIC
     src/handshake.cpp
     src/packet.cpp
     src/protocol.cpp
+    src/reliability.cpp
     src/session.cpp
     src/validation.cpp
 )

@@ -30,6 +30,11 @@ constexpr size_t   RECV_BUFFER      = 2048;                       // recvfrom bu
 constexpr size_t   CRC_OFFSET       = 44;                         // where the 4 CRC bytes sit
 constexpr uint16_t WINDOW_MAX       = 32;                         // max reorder slots / window
 constexpr size_t   SEND_QUEUE_MAX   = 256;                        // max queued unsent packets per channel
+constexpr uint64_t RTO_INIT_MS      = 500;                        // initial RTO before first RTT sample
+constexpr uint64_t RTO_MIN_MS       = 200;                        // minimum clamped RTO
+constexpr uint64_t RTO_MAX_MS       = 4000;                       // maximum clamped RTO
+constexpr uint8_t  MAX_RETRIES      = 8;                          // max retransmissions before link fails
+constexpr uint32_t FAST_RETX_DUP    = 3;                          // later SACKed packets before fast retransmit
 constexpr size_t   JOIN_MIN_PAYLOAD = 64;                         // JOIN padded to at least this
 
 // ---- the packet ---------------------------------------------------------------------------

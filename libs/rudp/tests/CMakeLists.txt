@@ -15,6 +15,7 @@ if(NOT TARGET cn::rudp)
         "${RUDP_DIR}/src/handshake.cpp"
         "${RUDP_DIR}/src/packet.cpp"
         "${RUDP_DIR}/src/protocol.cpp"
+        "${RUDP_DIR}/src/reliability.cpp"
         "${RUDP_DIR}/src/session.cpp"
         "${RUDP_DIR}/src/validation.cpp"
     )
@@ -46,6 +47,12 @@ target_link_libraries(rudp_window_ack_queue_tests PRIVATE cn::rudp)
 target_compile_features(rudp_window_ack_queue_tests PRIVATE cxx_std_17)
 target_compile_options(rudp_window_ack_queue_tests PRIVATE -Wall -Wextra)
 add_test(NAME rudp_window_ack_queue_tests COMMAND rudp_window_ack_queue_tests)
+
+add_executable(rudp_reliability_flow_tests reliability_flow_tests.cpp)
+target_link_libraries(rudp_reliability_flow_tests PRIVATE cn::rudp)
+target_compile_features(rudp_reliability_flow_tests PRIVATE cxx_std_17)
+target_compile_options(rudp_reliability_flow_tests PRIVATE -Wall -Wextra)
+add_test(NAME rudp_reliability_flow_tests COMMAND rudp_reliability_flow_tests)
 
 # Stage 0 prototype client/server executables
 add_executable(rudp_server ../src/server.cpp)

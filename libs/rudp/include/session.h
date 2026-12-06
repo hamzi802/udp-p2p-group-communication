@@ -11,6 +11,7 @@
 #include <unordered_map>
 
 #include "channel.h"
+#include "reliability.h"
 #include "validation.h"
 
 namespace Protocol {
@@ -71,7 +72,11 @@ struct PeerLink {
     LinkStatus status       = LinkStatus::Alive;
     uint64_t last_heard_ms  = 0;
     std::array<ChannelState, 2> channels{};
+    RttEstimator rtt{};           // Per-link RTT/RTO estimator (shared by both streams)
     uint8_t next_rr_stream  = 0;  // Round-robin stream alternation (0 or 1)
+
+    // Builds an outgoing RELIABLE packet from an InFlightPacket entry.
+    Packet buildDataPacket(uint32_t local_id, uint8_t stream, const InFlightPacket& pkt) const;
 
     // Stage 8: builds an immediate ACK (or zero-window PROBE) for `stream`.
     Packet buildAckPacket(uint32_t local_id, uint8_t stream, bool probe = false) const;
@@ -87,6 +92,24 @@ struct PeerLink {
     // Stage 9: dequeues the next packet to transmit across streams 0 and 1 in round-robin
     // order (returns false if neither stream can send right now).
     bool popNextPacketToSend(uint32_t local_id, uint64_t now_ms, Packet& out_packet);
+
+    // Stages 10, 11, 12: processes ACK/SACK/window (updating RTT with Karn's rule),
+    // appends any fast-retransmit packets, and replies with an immediate ACK on PROBE.
+    bool handleIncomingAck(uint32_t local_id,
+                           const ParsedDatagram& dgram,
+                           uint64_t now_ms,
+                           std::vector<Packet>& out_packets);
+
+    // Stages 10 & 12: checks retransmission timers (with backoff and MAX_RETRIES failure)
+    // and zero-window PROBE timers across both streams.
+    // Sets `out_link_failed = true` once if retries exhaust and link transitions Alive -> Failed.
+    void pollTimers(uint32_t local_id,
+                    uint64_t now_ms,
+                    std::vector<Packet>& out_packets,
+                    bool& out_link_failed);
+
+    // Earliest upcoming timeout or zero-window probe deadline (UINT64_MAX if idle).
+    uint64_t nextTimerDeadlineMs() const;
 };
 
 // Stateful validation results (protocol.md section 7 steps 10-14).

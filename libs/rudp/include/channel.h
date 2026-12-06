@@ -1,6 +1,7 @@
-// channel.h -- Stages 6-9 per-stream reliable sequence state, 32-bit serial arithmetic,
-// 32-slot receive reorder window, ACK/SACK generation & processing, and 256-slot
-// bounded outgoing queue with sliding window (protocol.md sections 5, 7, 9).
+// channel.h -- Stages 6-12 per-stream reliable sequence state, 32-bit serial arithmetic,
+// 32-slot receive reorder window, ACK/SACK generation & processing, 256-slot bounded
+// outgoing queue with sliding window, fast retransmit, and zero-window probing
+// (protocol.md sections 5, 7, 9).
 #ifndef CHANNEL_H
 #define CHANNEL_H
 
@@ -11,6 +12,7 @@
 #include <vector>
 
 #include "packet.h"
+#include "reliability.h"
 
 namespace Protocol {
 
@@ -109,9 +111,6 @@ public:
 
     // ---- Stage 7: Receive window & ordered delivery -----------------------------------------
 
-    // Processes an incoming reliable packet. On Accepted: stores/delivers in-order
-    // messages into `out_delivered` (appending) and advances `recv_next`.
-    // Never delivers duplicates or skips missing sequences.
     ReceivePacketResult onReliableReceive(uint32_t seq,
                                           uint8_t type,
                                           const uint8_t* payload,
@@ -120,18 +119,29 @@ public:
 
     size_t bufferedOutOfOrderCount() const { return buffered_count_; }
 
-    // ---- Stage 8: ACK & SACK generation and sender processing -------------------------------
+    // ---- Stage 8, 10, 11, 12: ACK/SACK, RTT sampling, fast retransmit & probing -------------
 
-    // Builds cumulative `ack`, 31-bit `sack` bitmap (bit 31 always 0), and free `window`.
     AckFields buildAckFields() const;
 
-    // Processes an incoming validated ACK/SACK on the sending side.
-    // Returns false if `ack`/`sack` fail `isAckValid()`, leaving state untouched.
-    // Sets `newly_sacked_out` to the count of packets newly marked by SACK in this ACK.
     bool processAck(uint32_t ack,
                     uint32_t sack,
                     uint16_t advertised_window,
                     uint32_t* newly_sacked_out = nullptr);
+
+    // Full ACK handler for Stages 10-12: updates RTT estimator (Karn's rule),
+    // manages zero-window probing state, and triggers fast retransmit (FAST_RETX_DUP = 3).
+    bool processAckWithRecovery(uint32_t ack,
+                                uint32_t sack,
+                                uint16_t advertised_window,
+                                uint64_t now_ms,
+                                RttEstimator& rtt,
+                                std::vector<const InFlightPacket*>& out_fast_retransmits,
+                                uint32_t* newly_sacked_out = nullptr);
+
+    bool isZeroWindowProbing() const { return zero_window_probing_; }
+    bool isProbeDue(uint64_t now_ms) const;
+    uint64_t nextProbeAtMs() const { return next_probe_ms_; }
+    void scheduleNextProbe(uint64_t now_ms, uint64_t rto_ms);
 
     // ---- Stage 9: Bounded send queue & sliding window ---------------------------------------
 
@@ -144,9 +154,6 @@ public:
 
     bool canSendNext() const;
 
-    // Moves the next queued message into the in-flight window and returns a pointer
-    // to the created InFlightPacket (valid until in_flight_ mutates). Returns nullptr
-    // if the queue is empty or the effective sliding window is full.
     const InFlightPacket* popNextToTransmit(uint64_t now_ms);
 
     const std::deque<InFlightPacket>& inFlight() const { return in_flight_; }
@@ -156,6 +163,15 @@ public:
     size_t cancelQueued();
 
 private:
+    bool processAckInternal(uint32_t ack,
+                            uint32_t sack,
+                            uint16_t advertised_window,
+                            uint64_t now_ms,
+                            uint64_t rto_ms,
+                            RttEstimator* rtt,
+                            std::vector<const InFlightPacket*>* out_fast_retransmits,
+                            uint32_t* newly_sacked_out);
+
     struct ReceiveSlot {
         bool occupied = false;
         uint8_t type  = 0;
@@ -165,6 +181,9 @@ private:
     std::array<ReceiveSlot, WINDOW_MAX> receive_window_{};
     size_t recv_head_      = 0;
     size_t buffered_count_ = 0;
+
+    bool     zero_window_probing_ = false;
+    uint64_t next_probe_ms_       = 0;
 
     std::deque<QueuedMessage>  send_queue_;
     std::deque<InFlightPacket> in_flight_;

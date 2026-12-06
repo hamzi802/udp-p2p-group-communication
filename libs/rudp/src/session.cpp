@@ -1,8 +1,10 @@
 #include "session.h"
 #include "protocol.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <cstring>
+#include <limits>
 #include <fcntl.h>
 #include <arpa/inet.h>
 #include <sys/random.h>
@@ -209,6 +211,7 @@ PeerLink& SessionTable::installLink(uint32_t peer_id,
     link.last_heard_ms = now_ms;
     link.channels[0].reset();
     link.channels[1].reset();
+    link.rtt.reset();
     link.next_rr_stream = 0;
     return link;
 }
@@ -222,8 +225,27 @@ bool SessionTable::markLinkFailed(uint32_t peer_id, LinkFailReason /*reason*/)
     link->status = LinkStatus::Failed;
     link->channels[0].reset();
     link->channels[1].reset();
+    link->rtt.reset();
     link->next_rr_stream = 0;
     return true;
+}
+
+Packet PeerLink::buildDataPacket(uint32_t local_id, uint8_t stream, const InFlightPacket& pkt) const
+{
+    Packet out;
+    out.header.type             = pkt.type;
+    out.header.flags            = Flag::RELIABLE;
+    out.header.stream           = (stream == 0) ? 0 : 1;
+    out.header.window           = 0;
+    out.header.sender_id        = local_id;
+    out.header.sender_session   = local_session;
+    out.header.receiver_session = remote_session;
+    out.header.seq              = pkt.seq;
+    out.header.ack              = 0;
+    out.header.sack             = 0;
+    out.payload                 = pkt.payload;
+    out.header.payload_len      = static_cast<uint16_t>(out.payload.size());
+    return out;
 }
 
 Packet PeerLink::buildAckPacket(uint32_t local_id, uint8_t stream, bool probe) const
@@ -277,25 +299,110 @@ bool PeerLink::popNextPacketToSend(uint32_t local_id, uint64_t now_ms, Packet& o
     for (uint8_t stream : {first, second}) {
         const InFlightPacket* sent = channels[stream].popNextToTransmit(now_ms);
         if (sent != nullptr) {
-            out_packet = Packet{};
-            out_packet.header.type             = sent->type;
-            out_packet.header.flags            = Flag::RELIABLE;
-            out_packet.header.stream           = stream;
-            out_packet.header.window           = 0;
-            out_packet.header.sender_id        = local_id;
-            out_packet.header.sender_session   = local_session;
-            out_packet.header.receiver_session = remote_session;
-            out_packet.header.seq              = sent->seq;
-            out_packet.header.ack              = 0;
-            out_packet.header.sack             = 0;
-            out_packet.payload                 = sent->payload;
-            out_packet.header.payload_len      = static_cast<uint16_t>(out_packet.payload.size());
-
+            out_packet = buildDataPacket(local_id, stream, *sent);
             next_rr_stream = stream ^ 1;
             return true;
         }
     }
     return false;
+}
+
+bool PeerLink::handleIncomingAck(uint32_t local_id,
+                                 const ParsedDatagram& dgram,
+                                 uint64_t now_ms,
+                                 std::vector<Packet>& out_packets)
+{
+    if (status != LinkStatus::Alive || dgram.header.stream > 1)
+        return false;
+    if ((dgram.header.flags & Flag::ACK_VALID) == 0)
+        return false;
+
+    const uint8_t stream = dgram.header.stream;
+    std::vector<const InFlightPacket*> fast_retx;
+    if (!channels[stream].processAckWithRecovery(dgram.header.ack,
+                                                 dgram.header.sack,
+                                                 dgram.header.window,
+                                                 now_ms,
+                                                 rtt,
+                                                 fast_retx)) {
+        return false;
+    }
+
+    for (const InFlightPacket* pkt : fast_retx)
+        out_packets.push_back(buildDataPacket(local_id, stream, *pkt));
+
+    // Zero-window PROBE requires an immediate ACK reply (protocol.md section 9.3).
+    if (dgram.header.type == PacketType::ACK &&
+        (dgram.header.flags & Flag::PROBE) != 0) {
+        out_packets.push_back(buildAckPacket(local_id, stream, false));
+    }
+    return true;
+}
+
+void PeerLink::pollTimers(uint32_t local_id,
+                          uint64_t now_ms,
+                          std::vector<Packet>& out_packets,
+                          bool& out_link_failed)
+{
+    out_link_failed = false;
+    if (status != LinkStatus::Alive)
+        return;
+
+    const uint64_t rto_now = rtt.rtoMs();
+    bool any_timeout = false;
+
+    for (uint8_t stream : {uint8_t{0}, uint8_t{1}}) {
+        for (InFlightPacket& pkt : channels[stream].inFlight()) {
+            if (pkt.sacked)
+                continue;
+            if (now_ms >= pkt.last_sent_ms && (now_ms - pkt.last_sent_ms) >= rto_now) {
+                if (pkt.retries >= MAX_RETRIES) {
+                    status = LinkStatus::Failed;
+                    channels[0].reset();
+                    channels[1].reset();
+                    rtt.reset();
+                    next_rr_stream = 0;
+                    out_packets.clear();
+                    out_link_failed = true;
+                    return;
+                }
+                ++pkt.retries;
+                pkt.retransmitted = true;
+                pkt.last_sent_ms  = now_ms;
+                out_packets.push_back(buildDataPacket(local_id, stream, pkt));
+                any_timeout = true;
+            }
+        }
+    }
+
+    if (any_timeout)
+        rtt.onTimeout();
+
+    for (uint8_t stream : {uint8_t{0}, uint8_t{1}}) {
+        if (channels[stream].isProbeDue(now_ms)) {
+            out_packets.push_back(buildAckPacket(local_id, stream, true));
+            channels[stream].scheduleNextProbe(now_ms, rtt.rtoMs());
+        }
+    }
+}
+
+uint64_t PeerLink::nextTimerDeadlineMs() const
+{
+    if (status != LinkStatus::Alive)
+        return std::numeric_limits<uint64_t>::max();
+
+    uint64_t earliest = std::numeric_limits<uint64_t>::max();
+    const uint64_t rto_now = rtt.rtoMs();
+
+    for (uint8_t stream : {uint8_t{0}, uint8_t{1}}) {
+        for (const InFlightPacket& pkt : channels[stream].inFlight()) {
+            if (!pkt.sacked)
+                earliest = std::min(earliest, pkt.last_sent_ms + rto_now);
+        }
+        if (channels[stream].peer_window == 0 && channels[stream].isZeroWindowProbing())
+            earliest = std::min(earliest, channels[stream].nextProbeAtMs());
+    }
+    return earliest;
 }
 
 AcceptResult SessionTable::acceptPacket(const ParsedDatagram& datagram,
