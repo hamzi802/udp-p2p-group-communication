@@ -10,7 +10,7 @@ The download side is split into small pieces, each testable without a network:
 
 | Piece | Job | Status |
 |---|---|---|
-| ChunkScheduler | Chooses which source supplies which chunk and moves a chunk to another holder when a source fails | Done (PR #56) |
+| ChunkScheduler | Chooses which source supplies which chunk and moves a chunk to another holder when a source fails | Done (merged) |
 | BlockAssembler | Collects the numbered 1024-byte blocks of a chunk and rebuilds the 16 KiB chunk | Done |
 | OutputWriter | Writes verified chunks at the right offset in the output file and rejects unsafe file names | Done |
 | FileTransfer | Joins the pieces to the transport and chunk store (IChunkFetcher) | Not started, waits for M1 and M3 |
