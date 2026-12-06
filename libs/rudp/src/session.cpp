@@ -135,16 +135,6 @@ std::string EndpointAddr::toString() const
     return std::string(ip_buf) + ":" + std::to_string(ntohs(port_be));
 }
 
-const char* linkFailReasonText(LinkFailReason reason)
-{
-    switch (reason) {
-        case LinkFailReason::RETRIES_EXHAUSTED: return "RETRIES_EXHAUSTED";
-        case LinkFailReason::REPLACED:          return "REPLACED";
-        case LinkFailReason::LEFT:              return "LEFT";
-    }
-    return "UNKNOWN";
-}
-
 const char* acceptResultText(AcceptResult result)
 {
     switch (result) {

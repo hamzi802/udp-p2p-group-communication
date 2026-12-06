@@ -7,6 +7,7 @@ if(NOT TARGET cn::rudp)
     set(CMAKE_CXX_STANDARD_REQUIRED ON)
     set(CMAKE_CXX_EXTENSIONS OFF)
     include(CTest)
+    find_package(Threads REQUIRED)
 
     get_filename_component(RUDP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
     add_library(cn_rudp STATIC
@@ -14,14 +15,19 @@ if(NOT TARGET cn::rudp)
         "${RUDP_DIR}/src/crc32.cpp"
         "${RUDP_DIR}/src/handshake.cpp"
         "${RUDP_DIR}/src/packet.cpp"
-        "${RUDP_DIR}/src/protocol.cpp"
         "${RUDP_DIR}/src/reliability.cpp"
         "${RUDP_DIR}/src/session.cpp"
+        "${RUDP_DIR}/src/socket.cpp"
+        "${RUDP_DIR}/src/transport.cpp"
         "${RUDP_DIR}/src/validation.cpp"
     )
     add_library(cn::rudp ALIAS cn_rudp)
     target_compile_options(cn_rudp PRIVATE -Wall -Wextra)
-    target_include_directories(cn_rudp PUBLIC "${RUDP_DIR}/include")
+    target_include_directories(cn_rudp PUBLIC
+        "${RUDP_DIR}/include"
+        "${RUDP_DIR}/../common/include"
+    )
+    target_link_libraries(cn_rudp PUBLIC Threads::Threads)
 endif()
 
 add_executable(rudp_codec_crc_tests codec_crc_tests.cpp)
@@ -54,13 +60,8 @@ target_compile_features(rudp_reliability_flow_tests PRIVATE cxx_std_17)
 target_compile_options(rudp_reliability_flow_tests PRIVATE -Wall -Wextra)
 add_test(NAME rudp_reliability_flow_tests COMMAND rudp_reliability_flow_tests)
 
-# Stage 0 prototype client/server executables
-add_executable(rudp_server ../src/server.cpp)
-target_link_libraries(rudp_server PRIVATE cn::rudp)
-target_compile_features(rudp_server PRIVATE cxx_std_17)
-target_compile_options(rudp_server PRIVATE -Wall -Wextra)
-
-add_executable(rudp_client ../src/client.cpp)
-target_link_libraries(rudp_client PRIVATE cn::rudp)
-target_compile_features(rudp_client PRIVATE cxx_std_17)
-target_compile_options(rudp_client PRIVATE -Wall -Wextra)
+add_executable(rudp_transport_integration_tests transport_integration_tests.cpp)
+target_link_libraries(rudp_transport_integration_tests PRIVATE cn::rudp)
+target_compile_features(rudp_transport_integration_tests PRIVATE cxx_std_17)
+target_compile_options(rudp_transport_integration_tests PRIVATE -Wall -Wextra)
+add_test(NAME rudp_transport_integration_tests COMMAND rudp_transport_integration_tests)

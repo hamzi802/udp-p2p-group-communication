@@ -11,6 +11,7 @@
 #include <unordered_map>
 
 #include "channel.h"
+#include "common/transport.hpp"
 #include "reliability.h"
 #include "validation.h"
 
@@ -54,14 +55,9 @@ enum class LinkStatus {
     Failed
 };
 
-// Link failure reasons from protocol.md section 10.
-enum class LinkFailReason {
-    RETRIES_EXHAUSTED,
-    REPLACED,
-    LEFT
-};
-
-const char* linkFailReasonText(LinkFailReason reason);
+// Link failure reasons shared with cn::ITransport (protocol.md section 10).
+using LinkFailReason = cn::LinkFailReason;
+using cn::linkFailReasonText;
 
 // Per-peer state for one link incarnation (protocol.md sections 1, 7, 8).
 struct PeerLink {
@@ -158,6 +154,9 @@ public:
                               uint64_t now_ms,
                               ValidationCounters* counters = nullptr,
                               PeerLink** out_link = nullptr);
+
+    std::unordered_map<uint32_t, PeerLink>& links() { return links_; }
+    const std::unordered_map<uint32_t, PeerLink>& links() const { return links_; }
 
 private:
     uint32_t local_id_;

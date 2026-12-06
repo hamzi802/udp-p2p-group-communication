@@ -184,8 +184,12 @@ HandshakeAction HandshakeManager::handleWelcome(const ParsedDatagram& dgram,
                                            now_ms,
                                            &replaced_old);
 
-    // First reliable packet on stream 0 is HELLO (seq = 1).
-    const uint32_t hello_seq = link.channels[0].allocateSendSeq();
+    // First reliable packet on stream 0 is HELLO (seq = 1). Enqueue + transmit it
+    // into channel 0's in-flight window so lost HELLO/ACK is retried automatically.
+    std::vector<uint8_t> cookie_payload(dgram.payload, dgram.payload + COOKIE_SIZE);
+    link.channels[0].enqueueSend(PacketType::HELLO, cookie_payload);
+    const InFlightPacket* sent_hello = link.channels[0].popNextToTransmit(now_ms);
+    const uint32_t hello_seq = (sent_hello != nullptr) ? sent_hello->seq : 1u;
 
     out_hello = Packet{};
     out_hello.header.type             = PacketType::HELLO;
@@ -198,7 +202,7 @@ HandshakeAction HandshakeManager::handleWelcome(const ParsedDatagram& dgram,
     out_hello.header.seq              = hello_seq;
     out_hello.header.ack              = 0;
     out_hello.header.sack             = 0;
-    out_hello.payload.assign(dgram.payload, dgram.payload + COOKIE_SIZE);
+    out_hello.payload                 = std::move(cookie_payload);
     out_hello.header.payload_len      = static_cast<uint16_t>(out_hello.payload.size());
 
     events.established       = true;
