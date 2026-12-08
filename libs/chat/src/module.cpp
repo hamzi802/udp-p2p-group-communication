@@ -13,11 +13,10 @@ void receive_chat(const peer_list& reciver_peer, int sender_id,
 }
 
 void send_chat(const vector<peer_list>& peers, int my_id,
-               const string& message) {
+               const string& message,Chatsender sendtopeer) {
     for (const auto& peer : peers) {
         if (peer.id != my_id) {
-            cout << peer.ip_addr << ":" << peer.port_no << endl;
-            receive_chat(peer, my_id, message);
+            sendtopeer(peer.id, message);
         }
     }
 }
