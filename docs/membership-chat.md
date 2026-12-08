@@ -2,6 +2,8 @@
 
 **Owner: Hamza (@hamzi802)**
 
+> Historical scaffold notes. See the [current M2 implementation report](reports/membership-chat.md) for the live membership and chat functions, payload formats, and verification commands.
+
 ---
 
 ## What this module does

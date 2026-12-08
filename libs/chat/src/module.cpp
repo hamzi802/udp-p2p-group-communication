@@ -6,22 +6,33 @@ namespace cn::chat {
 using cn::membership::peer_list;// Define the peer_list type from the membership module
 using namespace std;
 
-void receive_chat(const peer_list& reciver_peer, int sender_id,
+void receive_chat(cn::PeerId sender_id,
                   const string& message) {
-    cout << reciver_peer.name << " received from "
-         << sender_id << " " << message << endl;
+    cout << "Peer " << sender_id << ": " << message << endl;
 }
 
-void send_chat(const vector<peer_list>& peers, int my_id,
-               const string& message,const Chatsender& sendtopeer) {
+namespace {
+
+template <typename Peer, typename Id, typename Sender>
+void send_to_other_peers(const vector<Peer>& peers, Id my_id,
+                         const string& message, const Sender& send_to_peer) {
     for (const auto& peer : peers) {
-        if (peer.id == my_id) {
-           continue; // Skip sending to self
-        }
-        else{
-            sendtopeer(peer.id, message);
+        if (peer.id != my_id) {
+            send_to_peer(peer.id, message);
         }
     }
+}
+
+} // namespace
+
+void send_chat(const vector<peer_list>& peers, int my_id,
+               const string& message, const Chatsender& sendtopeer) {
+    send_to_other_peers(peers, my_id, message, sendtopeer);
+}
+
+void send_chat(const vector<cn::PeerRecord>& peers, cn::PeerId my_id,
+               const string& message, const ChatSender& send_to_peer) {
+    send_to_other_peers(peers, my_id, message, send_to_peer);
 }
 
 }
