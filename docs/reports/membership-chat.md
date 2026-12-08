@@ -30,6 +30,8 @@
 | `send_leave()` | Queues reliable LEAVE for active peers. After `/leave` or stdin EOF, `run()` keeps polling for up to one second to give transport time to send and retry. |
 | `handle_cli_line(line)` and `read_cli_input()` | Process complete input lines. `/peers` prints the directory, `/leave` starts shutdown, and other nonempty lines broadcast CHAT. Partial lines are buffered while UDP processing continues. |
 
+`main()` chooses the mode and calls `run_demo()` for the standalone fake-peer version. `parse_port()` validates numeric ports, `is_unicast()` checks IPv4 addresses for unicast use, and `parse_bootstrap()` uses both to validate `IPV4:PORT`. The `PeerApp` constructor stores the parsed options. `chat::send_chat()` invokes the supplied sender once per recipient, skipping the local ID, and `chat::receive_chat()` displays the sender ID and text.
+
 The directory exposes `find_peer(id)` and `active_peers()` to its readers. `PeerApp` calls `upsert_peer(id, address, now)` on link establishment, `remove_peer(id)` on failure, `record_heartbeat(id, counter, now)` on a valid heartbeat, and `expire_peers(now, timeout)` on each poll cycle. A new link starts with a fresh counter record. Equal and older heartbeat counters do not refresh the timer. The app disconnects links after five seconds without a fresh heartbeat.
 
 ## Application payloads
@@ -52,6 +54,8 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
+On this Linux machine, GCC supplies the C++ standard headers used by the project. If the editor reports that `cstddef` is missing, select the CMake kit for `/usr/bin/g++` and reconfigure. A fresh GCC build directory can also be created with `cmake -S . -B build-gcc -DCMAKE_CXX_COMPILER=/usr/bin/g++`.
+
 Start a seed in one terminal and start three more peers in separate terminals. Give each process its own port and data directory. Replace `127.0.0.1` with the seed's LAN IPv4 address when using multiple computers.
 
 ```bash
@@ -63,9 +67,9 @@ Start a seed in one terminal and start three more peers in separate terminals. G
 
 Type `/peers` on each process and allow a few seconds for all three other endpoints to appear. Enter a chat line on one process and check for one copy on each of the other three. Type `/leave` on a peer to verify immediate removal after receipt. Terminating a peer without LEAVE exercises the five-second heartbeat timeout.
 
-The CTest cases `peer_directory_tests` and `chat_fans_out_to_other_peers` cover directory updates, stale heartbeat rejection, expiry, and one send per remote peer. Running the executable with no arguments opens the four-pretend-peer demo.
+The CTest cases `peer_directory_tests` and `chat_fans_out_to_other_peers` cover directory updates, stale heartbeat rejection, expiry, and one send per remote peer. `peer_cli_chat_line_endings` checks the chat byte limit with Windows line endings and a final command without a newline. Running the executable with no arguments opens the four-pretend-peer demo.
 
-Verification passed all 11 registered CTest cases. A separate four-process UDP loopback run verified delayed bootstrap, discovery of all three remote peers, continued membership across a timeout interval, one chat delivery to each remote peer, immediate removal after LEAVE, and timeout removal after a process was stopped without LEAVE.
+Verification passed all 12 registered CTest cases. An earlier four-process UDP loopback run verified delayed bootstrap, discovery of all three remote peers, continued membership across a timeout interval, one chat delivery to each remote peer, immediate removal after LEAVE, and timeout removal after a process was stopped without LEAVE.
 
 ## Integration scope
 

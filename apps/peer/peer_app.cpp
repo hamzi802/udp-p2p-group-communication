@@ -335,31 +335,35 @@ void PeerApp::handle_cli_line(const std::string& line) {
 }
 
 void PeerApp::read_cli_input() {
+    const auto finish_line = [this] {
+        if (!discard_line_) {
+            if (!input_.empty() && input_.back() == '\r') {
+                input_.pop_back();
+            }
+            handle_cli_line(input_);
+        }
+        input_.clear();
+        discard_line_ = false;
+    };
+
     char buffer[4096];
     const auto count = read(STDIN_FILENO, buffer, sizeof(buffer));
     if (count < 0 && (errno == EINTR || errno == EAGAIN)) {
         return;
     }
     if (count <= 0) {
-        if (!discard_line_ && !input_.empty()) {
-            handle_cli_line(input_);
-        }
+        finish_line();
         leaving_ = true;
         return;
     }
     for (ssize_t i = 0; i < count && !leaving_; ++i) {
         const char ch = buffer[i];
         if (ch == '\n') {
-            if (!discard_line_) {
-                if (!input_.empty() && input_.back() == '\r') {
-                    input_.pop_back();
-                }
-                handle_cli_line(input_);
-            }
-            input_.clear();
-            discard_line_ = false;
+            finish_line();
         } else if (!discard_line_) {
-            if (input_.size() == Protocol::MAX_PAYLOAD) {
+            // Allow one extra byte only when it may be the CR of a line ending.
+            if (input_.size() > Protocol::MAX_PAYLOAD ||
+                (input_.size() == Protocol::MAX_PAYLOAD && ch != '\r')) {
                 discard_line_ = true;
                 std::cerr << "Chat line exceeds " << Protocol::MAX_PAYLOAD << " bytes\n";
             } else {

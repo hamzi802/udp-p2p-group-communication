@@ -6,3 +6,7 @@ set_tests_properties(peer_version PROPERTIES PASS_REGULAR_EXPRESSION "0.1.0")
 add_test(NAME peer_rejects_unsupported_option COMMAND peer --not-a-real-option)
 set_tests_properties(peer_rejects_unsupported_option PROPERTIES WILL_FAIL TRUE)
 
+add_test(NAME peer_cli_chat_line_endings
+    COMMAND ${CMAKE_COMMAND} -DPEER=$<TARGET_FILE:peer>
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/peer_cli_chat_line_endings.cmake)
+

@@ -27,7 +27,7 @@ void run_demo() {
     if (line == "/peers") {
         cn::membership::display_peer(peers);
     } else {
-        cn::chat::send_chat(peers, my_id, line, [my_id](int recipient, const std::string& message) {
+        cn::chat::send_chat(peers, my_id, line, [](int recipient, const std::string& message) {
             std::cout << "Sending message to peer with ID: " << recipient
                       << ", Message: " << message << '\n';
             cn::chat::receive_chat(my_id, message);
