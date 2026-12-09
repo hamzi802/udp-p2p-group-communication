@@ -64,3 +64,4 @@ CMakeUserPresets.json
 /chunk_store/
 __pycache__/
 *.pyc
+fixtures/

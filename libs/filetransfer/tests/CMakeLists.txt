@@ -1,2 +1,24 @@
-# Register behavioral tests here with add_executable() and add_test().
 # Owner: M4. Do not replace real feature checks with placeholder passing tests.
+add_executable(filetransfer_scheduler_test test_scheduler.cpp)
+target_link_libraries(filetransfer_scheduler_test PRIVATE cn::filetransfer)
+add_test(NAME filetransfer_scheduler COMMAND filetransfer_scheduler_test)
+
+add_executable(filetransfer_block_assembler_test test_block_assembler.cpp)
+target_link_libraries(filetransfer_block_assembler_test PRIVATE cn::filetransfer)
+add_test(NAME filetransfer_block_assembler COMMAND filetransfer_block_assembler_test)
+
+add_executable(filetransfer_output_writer_test test_output_writer.cpp)
+target_link_libraries(filetransfer_output_writer_test PRIVATE cn::filetransfer)
+add_test(NAME filetransfer_output_writer COMMAND filetransfer_output_writer_test)
+
+add_executable(filetransfer_chunk_messages_test test_chunk_messages.cpp)
+target_link_libraries(filetransfer_chunk_messages_test PRIVATE cn::filetransfer)
+add_test(NAME filetransfer_chunk_messages COMMAND filetransfer_chunk_messages_test)
+
+add_executable(filetransfer_file_transfer_test test_file_transfer.cpp)
+target_link_libraries(filetransfer_file_transfer_test PRIVATE cn::filetransfer)
+add_test(NAME filetransfer_file_transfer COMMAND filetransfer_file_transfer_test)
+
+add_executable(filetransfer_download_job_test test_download_job.cpp)
+target_link_libraries(filetransfer_download_job_test PRIVATE cn::filetransfer)
+add_test(NAME filetransfer_download_job COMMAND filetransfer_download_job_test)
