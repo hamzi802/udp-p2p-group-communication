@@ -29,6 +29,9 @@ public:
     std::optional<Assignment> next();
 
     void markDone(ChunkId chunk);
+    // The request could not be sent at all (local queue full): put the chunk
+    // back WITHOUT blaming its source, so the same source may be tried again.
+    void requeue(ChunkId chunk);
     // Timeout or bad hash: try another holder for this chunk.
     void retryElsewhere(ChunkId chunk);
     // Source left or crashed: its unfinished chunks become pending again.

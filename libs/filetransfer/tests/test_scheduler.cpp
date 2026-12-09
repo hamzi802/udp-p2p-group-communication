@@ -61,12 +61,23 @@ static void concurrencyIsBounded() {
     CHECK(!s.failed());            // busy is not failure
 }
 
+static void requeueDoesNotBlameSource() {
+    ChunkScheduler s({{"A"}});
+    auto a = s.next();
+    CHECK(a && a->source == "A");
+    s.requeue(a->chunk);
+    auto again = s.next();  // the only holder must still be usable
+    CHECK(again && again->source == "A");
+    CHECK(!s.failed());
+}
+
 int main() {
     twoSourcesGetDifferentChunks();
     failoverUsesReplica();
     allHoldersGoneFails();
     finishesWhenAllDone();
     concurrencyIsBounded();
+    requeueDoesNotBlameSource();
     if (failures == 0) std::cout << "scheduler tests passed\n";
     return failures == 0 ? 0 : 1;
 }
