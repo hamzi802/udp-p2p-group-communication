@@ -3,20 +3,22 @@
 namespace cn::membership {
 
 std::optional<cn::PeerRecord> PeerDirectory::find_peer(cn::PeerId id) const {
-    const auto peer = peers_.find(id);
-    if (peer == peers_.end()) {
+    const auto found = peers_.find(id);
+    if (found == peers_.end()) {
         return std::nullopt;
     }
-    return cn::PeerRecord{id, peer->second.address};
+    return cn::PeerRecord{id, found->second.address};
 }
 
 std::vector<cn::PeerRecord> PeerDirectory::active_peers() const {
-    std::vector<cn::PeerRecord> active;
-    active.reserve(peers_.size());
-    for (const auto& [id, entry] : peers_) {
-        active.push_back({id, entry.address});
+    std::vector<cn::PeerRecord> records;
+    records.reserve(peers_.size());
+    for (const auto& peer : peers_) {
+        const cn::PeerId id = peer.first;
+        const Entry& entry = peer.second;
+        records.push_back({id, entry.address});
     }
-    return active;
+    return records;
 }
 
 void PeerDirectory::upsert_peer(cn::PeerId id, const cn::NetAddress& address, TimePoint now) {
@@ -28,12 +30,12 @@ bool PeerDirectory::remove_peer(cn::PeerId id) {
 }
 
 bool PeerDirectory::record_heartbeat(cn::PeerId id, std::uint64_t counter, TimePoint now) {
-    const auto peer = peers_.find(id);
-    if (peer == peers_.end()) {
+    const auto found = peers_.find(id);
+    if (found == peers_.end()) {
         return false;
     }
 
-    auto& entry = peer->second;
+    Entry& entry = found->second;
     if (entry.heartbeat_counter && counter <= *entry.heartbeat_counter) {
         return false;
     }
@@ -44,17 +46,19 @@ bool PeerDirectory::record_heartbeat(cn::PeerId id, std::uint64_t counter, TimeP
 }
 
 std::vector<cn::PeerId> PeerDirectory::expire_peers(TimePoint now,
-                                                    std::chrono::milliseconds timeout) {
-    std::vector<cn::PeerId> expired;
-    for (auto peer = peers_.begin(); peer != peers_.end();) {
-        if (now - peer->second.last_seen >= timeout) {
-            expired.push_back(peer->first);
+                                                   std::chrono::milliseconds timeout) {
+    std::vector<cn::PeerId> expired_ids;
+    auto peer = peers_.begin();
+    while (peer != peers_.end()) {
+        const auto silence = now - peer->second.last_seen;
+        if (silence >= timeout) {
+            expired_ids.push_back(peer->first);
             peer = peers_.erase(peer);
         } else {
             ++peer;
         }
     }
-    return expired;
+    return expired_ids;
 }
 
 } // namespace cn::membership

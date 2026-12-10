@@ -8,7 +8,6 @@
 #include <poll.h>
 #include <unistd.h>
 
-#include <algorithm>
 #include <cerrno>
 #include <charconv>
 #include <cstring>
@@ -33,8 +32,11 @@ constexpr int poll_interval_ms = 25;
 constexpr unsigned max_join_attempts = 12;
 constexpr std::size_t max_pending_joins = 128;
 constexpr std::size_t heartbeat_size = 8;
+constexpr std::size_t peer_ip_offset = 4;
+constexpr std::size_t peer_port_offset = 8;
+constexpr std::size_t ipv4_size = 4;
 constexpr std::size_t peer_entry_size = 10;
-constexpr std::size_t peers_per_page = Protocol::MAX_PAYLOAD / peer_entry_size;
+constexpr std::size_t full_page_size = Protocol::MAX_PAYLOAD / peer_entry_size * peer_entry_size;
 
 bool parse_port(std::string_view text, std::uint16_t& port) {
     if (text.empty()) {
@@ -71,25 +73,30 @@ bool parse_bootstrap(std::string_view text, NetAddress& address) {
 
 std::optional<PeerOptions> parse_peer_options(int argc, char* argv[]) {
     PeerOptions options;
-    for (int i = 1; i < argc; ++i) {
+    for (int i = 1; i < argc; i += 2) {
         const std::string_view flag = argv[i];
         if (i + 1 >= argc) {
             return std::nullopt;
         }
-        const std::string_view value = argv[++i];
-        if (flag == "--port" && parse_port(value, options.port)) {
-            continue;
-        }
-        if (flag == "--data-dir" && !value.empty() && value.substr(0, 2) != "--") {
+        const std::string_view value = argv[i + 1];
+        if (flag == "--port") {
+            if (!parse_port(value, options.port)) {
+                return std::nullopt;
+            }
+        } else if (flag == "--data-dir") {
+            if (value.empty() || value.substr(0, 2) == "--") {
+                return std::nullopt;
+            }
             options.data_dir = value;
-            continue;
-        }
-        NetAddress bootstrap;
-        if (flag == "--bootstrap" && parse_bootstrap(value, bootstrap)) {
+        } else if (flag == "--bootstrap") {
+            NetAddress bootstrap;
+            if (!parse_bootstrap(value, bootstrap)) {
+                return std::nullopt;
+            }
             options.bootstrap = std::move(bootstrap);
-            continue;
+        } else {
+            return std::nullopt;
         }
-        return std::nullopt;
     }
     return options;
 }
@@ -108,13 +115,13 @@ int PeerApp::run() {
         std::cerr << "Cannot bind UDP port " << options_.port << '\n';
         return 1;
     }
-    transport_.set_callbacks({
-        [this](auto peer, auto stream, auto type, const auto& payload) {
-            on_message(peer, stream, type, payload);
-        },
-        [this](auto peer) { on_link_established(peer); },
-        [this](auto peer, auto reason) { on_link_failed(peer, reason); }
-    });
+    TransportCallbacks callbacks;
+    callbacks.on_message = [this](PeerId peer, StreamId stream, MessageType type, const Bytes& payload) {
+        on_message(peer, stream, type, payload);
+    };
+    callbacks.on_link_established = [this](PeerId peer) { on_link_established(peer); };
+    callbacks.on_link_failed = [this](PeerId peer, LinkFailReason reason) { on_link_failed(peer, reason); };
+    transport_.set_callbacks(std::move(callbacks));
     std::cout << std::unitbuf << "Peer " << transport_.local_id()
               << " listening on UDP port " << transport_.boundPort() << '\n';
     if (options_.bootstrap) {
@@ -138,19 +145,7 @@ int PeerApp::run() {
             break;
         }
 
-        const auto now = Clock::now();
-        for (const auto peer : directory_.expire_peers(now, peer_timeout)) {
-            transport_.disconnect_peer(peer);
-            std::cout << "Peer " << peer << " timed out\n";
-        }
-        retry_pending_joins(now);
-        send_heartbeats(now);
-        if (now >= next_peer_list_request_) {
-            next_peer_list_request_ = now + peer_list_interval;
-            for (const auto& peer : directory_.active_peers()) {
-                request_peer_list(peer.id);
-            }
-        }
+        update_membership(Clock::now());
     }
 
     send_leave();
@@ -161,29 +156,48 @@ int PeerApp::run() {
     return 0;
 }
 
+void PeerApp::update_membership(TimePoint now) {
+    for (PeerId expired_peer : directory_.expire_peers(now, peer_timeout)) {
+        transport_.disconnect_peer(expired_peer);
+        std::cout << "Peer " << expired_peer << " timed out\n";
+    }
+    retry_pending_joins(now);
+    send_heartbeats(now);
+
+    if (now >= next_peer_list_request_) {
+        next_peer_list_request_ = now + peer_list_interval;
+        for (const PeerRecord& peer : directory_.active_peers()) {
+            request_peer_list(peer.id);
+        }
+    }
+}
+
 void PeerApp::start_join(const NetAddress& address, TimePoint now) {
     if (pending_joins_.size() < max_pending_joins) {
-        pending_joins_.try_emplace(std::make_pair(address.ip, address.port), PendingJoin{now});
+        const auto endpoint = std::make_pair(address.ip, address.port);
+        pending_joins_.try_emplace(endpoint, PendingJoin{now});
     }
 }
 
 void PeerApp::retry_pending_joins(TimePoint now) {
-    for (auto join = pending_joins_.begin(); join != pending_joins_.end();) {
-        auto& [endpoint, state] = *join;
-        if (now < state.next_attempt) {
-            ++join;
+    auto pending = pending_joins_.begin();
+    while (pending != pending_joins_.end()) {
+        PendingJoin& join = pending->second;
+        if (now < join.next_attempt) {
+            ++pending;
             continue;
         }
+        const auto& endpoint = pending->first;
         const NetAddress address{endpoint.first, endpoint.second};
-        if (state.attempts == max_join_attempts) {
+        if (join.attempts == max_join_attempts) {
             std::cerr << "No JOIN response from " << address.ip << ':' << address.port << '\n';
-            join = pending_joins_.erase(join);
+            pending = pending_joins_.erase(pending);
             continue;
         }
         transport_.send_to_addr(address, Type::JOIN, {});
-        ++state.attempts;
-        state.next_attempt = now + join_retry_interval;
-        ++join;
+        ++join.attempts;
+        join.next_attempt = now + join_retry_interval;
+        ++pending;
     }
 }
 
@@ -208,8 +222,9 @@ void PeerApp::send_heartbeats(TimePoint now) {
     }
     next_heartbeat_ = now + heartbeat_interval;
     Bytes payload(heartbeat_size);
-    Protocol::writeU64(payload.data(), heartbeat_counter_++);
-    for (const auto& peer : directory_.active_peers()) {
+    Protocol::writeU64(payload.data(), heartbeat_counter_);
+    ++heartbeat_counter_;
+    for (const PeerRecord& peer : directory_.active_peers()) {
         transport_.send_unreliable(peer.id, Type::HEARTBEAT, payload);
     }
 }
@@ -222,25 +237,25 @@ void PeerApp::handle_peer_list_request(PeerId peer, const Bytes& payload) {
     if (!payload.empty()) {
         return;
     }
-    const auto active = directory_.active_peers();
     Bytes page;
-    page.reserve(peers_per_page * peer_entry_size);
-    for (const auto& entry : active) {
+    page.reserve(full_page_size);
+    for (const PeerRecord& entry : directory_.active_peers()) {
         in_addr ip{};
         if (entry.id == peer || inet_pton(AF_INET, entry.address.ip.c_str(), &ip) != 1) {
             continue;
         }
-        if (page.size() == peers_per_page * peer_entry_size) {
+        if (page.size() == full_page_size) {
             if (transport_.send(peer, control_stream, Type::PEER_LIST_PAGE, page) != SendResult::OK) {
                 return;
             }
             page.clear();
         }
-        const auto offset = page.size();
+        const std::size_t offset = page.size();
         page.resize(offset + peer_entry_size);
-        Protocol::writeU32(page.data() + offset, entry.id);
-        std::memcpy(page.data() + offset + 4, &ip.s_addr, 4);
-        Protocol::writeU16(page.data() + offset + 8, entry.address.port);
+        std::uint8_t* record = page.data() + offset;
+        Protocol::writeU32(record, entry.id);
+        std::memcpy(record + peer_ip_offset, &ip.s_addr, ipv4_size);
+        Protocol::writeU16(record + peer_port_offset, entry.address.port);
     }
     transport_.send(peer, control_stream, Type::PEER_LIST_PAGE, page);
 }
@@ -249,18 +264,18 @@ void PeerApp::handle_peer_list_page(const Bytes& payload) {
     if (payload.size() > Protocol::MAX_PAYLOAD || payload.size() % peer_entry_size != 0) {
         return;
     }
-    const auto local_id = transport_.local_id();
-    const auto now = Clock::now();
+    const PeerId local_id = transport_.local_id();
+    const TimePoint now = Clock::now();
     for (std::size_t offset = 0; offset < payload.size(); offset += peer_entry_size) {
-        const auto* entry = payload.data() + offset;
-        const auto id = Protocol::readU32(entry);
-        const auto port = Protocol::readU16(entry + 8);
+        const std::uint8_t* record = payload.data() + offset;
+        const PeerId id = Protocol::readU32(record);
+        const std::uint16_t port = Protocol::readU16(record + peer_port_offset);
         // The lower ID initiates a discovered link. Periodic exchanges let both sides discover it.
         if (id == 0 || local_id >= id || port == 0 || directory_.find_peer(id)) {
             continue;
         }
         in_addr ip{};
-        std::memcpy(&ip.s_addr, entry + 4, 4);
+        std::memcpy(&ip.s_addr, record + peer_ip_offset, ipv4_size);
         char text[INET_ADDRSTRLEN]{};
         if (is_unicast(ip) && inet_ntop(AF_INET, &ip, text, sizeof(text))) {
             start_join({text, port}, now);
@@ -298,8 +313,8 @@ void PeerApp::on_message(PeerId peer, StreamId stream, MessageType type, const B
 }
 
 void PeerApp::send_leave() {
-    for (const auto& peer : directory_.active_peers()) {
-        const auto result = transport_.send(peer.id, control_stream, Type::LEAVE, {});
+    for (const PeerRecord& peer : directory_.active_peers()) {
+        const SendResult result = transport_.send(peer.id, control_stream, Type::LEAVE, {});
         if (result != SendResult::OK) {
             std::cerr << "Could not queue LEAVE for peer " << peer.id << ": "
                       << sendResultText(result) << '\n';
@@ -312,65 +327,74 @@ void PeerApp::handle_cli_line(const std::string& line) {
         leaving_ = true;
         return;
     }
-    const auto active = directory_.active_peers();
+    const std::vector<PeerRecord> active = directory_.active_peers();
     if (line == "/peers") {
         std::cout << "Active peers (" << active.size() << ")\n";
-        for (const auto& peer : active) {
+        for (const PeerRecord& peer : active) {
             std::cout << peer.id << ' ' << peer.address.ip << ':' << peer.address.port << '\n';
         }
-    } else if (!line.empty()) {
-        if (active.empty()) {
-            std::cout << "No active peers\n";
-            return;
-        }
-        const Bytes payload(line.begin(), line.end());
-        chat::send_chat(active, transport_.local_id(), line, [this, &payload](PeerId peer, const auto&) {
-            const auto result = transport_.send(peer, control_stream, Type::CHAT, payload);
-            if (result != SendResult::OK) {
-                std::cerr << "Could not queue chat for peer " << peer << ": "
-                          << sendResultText(result) << '\n';
-            }
-        });
+        return;
     }
+    if (line.empty()) {
+        return;
+    }
+    if (active.empty()) {
+        std::cout << "No active peers\n";
+        return;
+    }
+
+    const Bytes payload(line.begin(), line.end());
+    const chat::ChatSender send_to_peer = [this, &payload](PeerId recipient, const std::string&) {
+        const SendResult result = transport_.send(recipient, control_stream, Type::CHAT, payload);
+        if (result != SendResult::OK) {
+            std::cerr << "Could not queue chat for peer " << recipient << ": "
+                      << sendResultText(result) << '\n';
+        }
+    };
+    chat::send_chat(active, transport_.local_id(), line, send_to_peer);
 }
 
 void PeerApp::read_cli_input() {
-    const auto finish_line = [this] {
-        if (!discard_line_) {
-            if (!input_.empty() && input_.back() == '\r') {
-                input_.pop_back();
-            }
-            handle_cli_line(input_);
-        }
-        input_.clear();
-        discard_line_ = false;
-    };
-
     char buffer[4096];
-    const auto count = read(STDIN_FILENO, buffer, sizeof(buffer));
-    if (count < 0 && (errno == EINTR || errno == EAGAIN)) {
+    const ssize_t bytes_read = read(STDIN_FILENO, buffer, sizeof(buffer));
+    if (bytes_read < 0 && (errno == EINTR || errno == EAGAIN)) {
         return;
     }
-    if (count <= 0) {
-        finish_line();
+    if (bytes_read <= 0) {
+        finish_input_line();
         leaving_ = true;
         return;
     }
-    for (ssize_t i = 0; i < count && !leaving_; ++i) {
-        const char ch = buffer[i];
-        if (ch == '\n') {
-            finish_line();
-        } else if (!discard_line_) {
-            // Allow one extra byte only when it may be the CR of a line ending.
-            if (input_.size() > Protocol::MAX_PAYLOAD ||
-                (input_.size() == Protocol::MAX_PAYLOAD && ch != '\r')) {
-                discard_line_ = true;
-                std::cerr << "Chat line exceeds " << Protocol::MAX_PAYLOAD << " bytes\n";
-            } else {
-                input_.push_back(ch);
-            }
+    for (ssize_t index = 0; index < bytes_read && !leaving_; ++index) {
+        const char character = buffer[index];
+        if (character == '\n') {
+            finish_input_line();
+            continue;
+        }
+        if (discard_line_) {
+            continue;
+        }
+
+        const bool fits_in_payload = input_.size() < Protocol::MAX_PAYLOAD;
+        const bool extra_carriage_return = input_.size() == Protocol::MAX_PAYLOAD && character == '\r';
+        if (fits_in_payload || extra_carriage_return) {
+            input_.push_back(character);
+        } else {
+            discard_line_ = true;
+            std::cerr << "Chat line exceeds " << Protocol::MAX_PAYLOAD << " bytes\n";
         }
     }
+}
+
+void PeerApp::finish_input_line() {
+    if (!discard_line_) {
+        if (!input_.empty() && input_.back() == '\r') {
+            input_.pop_back();
+        }
+        handle_cli_line(input_);
+    }
+    input_.clear();
+    discard_line_ = false;
 }
 
 } // namespace cn

@@ -18,6 +18,7 @@
 | --- | --- |
 | `parse_peer_options(argc, argv)` | Parses `--port`, `--data-dir`, and `--bootstrap IPV4:PORT`. Port `0` requests an available local UDP port. |
 | `run()` | Creates the data directory, binds UDP, attaches callbacks, and polls stdin and the transport socket. Drives discovery, transport timers, and membership expiry on one thread. |
+| `update_membership(now)` | Runs expiry, JOIN retries, heartbeat sends, and periodic peer-list requests from the event loop. |
 | `start_join(address, now)` | Schedules a JOIN to an IPv4 address and port. The pending list deduplicates endpoints. |
 | `retry_pending_joins(now)` | Sends due JOIN attempts through `send_to_addr`. The local policy is one attempt every 500 ms, with at most 12 attempts per pending entry and 128 concurrent pending endpoints. M1 pads JOIN and supplies the session and cookie handshake. |
 | `on_link_established(peer)` | Reads the linked endpoint from M1, clears the matching pending JOIN, adds or replaces the peer record, and requests a peer list. |
@@ -29,6 +30,7 @@
 | `on_message(peer, stream, type, payload)` | Dispatches stream 0 CHAT, HEARTBEAT, LEAVE, and peer-list messages from active peers. M1 handles reliability and ordered delivery. |
 | `send_leave()` | Queues reliable LEAVE for active peers. After `/leave` or stdin EOF, `run()` keeps polling for up to one second to give transport time to send and retry. |
 | `handle_cli_line(line)` and `read_cli_input()` | Process complete input lines. `/peers` prints the directory, `/leave` starts shutdown, and other nonempty lines broadcast CHAT. Partial lines are buffered while UDP processing continues. |
+| `finish_input_line()` | Normalizes line endings, dispatches a valid line, and resets the input buffer. |
 
 `main()` chooses the mode and calls `run_demo()` for the standalone fake-peer version. `parse_port()` validates numeric ports, `is_unicast()` checks IPv4 addresses for unicast use, and `parse_bootstrap()` uses both to validate `IPV4:PORT`. The `PeerApp` constructor stores the parsed options. `chat::send_chat()` invokes the supplied sender once per recipient, skipping the local ID, and `chat::receive_chat()` displays the sender ID and text.
 

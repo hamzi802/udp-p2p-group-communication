@@ -13,7 +13,7 @@ namespace cn::membership {
 class PeerDirectory : public cn::IPeerDirectory {
 public:
     using TimePoint = std::chrono::steady_clock::time_point;
-
+    
     std::optional<cn::PeerRecord> find_peer(cn::PeerId id) const override;
     std::vector<cn::PeerRecord> active_peers() const override;
 

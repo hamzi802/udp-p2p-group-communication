@@ -26,13 +26,15 @@ void run_demo() {
     }
     if (line == "/peers") {
         cn::membership::display_peer(peers);
-    } else {
-        cn::chat::send_chat(peers, my_id, line, [](int recipient, const std::string& message) {
-            std::cout << "Sending message to peer with ID: " << recipient
-                      << ", Message: " << message << '\n';
-            cn::chat::receive_chat(my_id, message);
-        });
+        return;
     }
+
+    const cn::chat::Chatsender fake_send = [](int recipient, const std::string& message) {
+        std::cout << "Sending message to peer with ID: " << recipient
+                  << ", Message: " << message << '\n';
+        cn::chat::receive_chat(my_id, message);
+    };
+    cn::chat::send_chat(peers, my_id, line, fake_send);
 }
 
 } // namespace
@@ -58,5 +60,6 @@ int main(int argc, char* argv[]) {
         std::cerr << "Invalid arguments. Run peer --help.\n";
         return 2;
     }
-    return cn::PeerApp(std::move(*options)).run();
+    cn::PeerApp app(std::move(*options));
+    return app.run();
 }

@@ -43,9 +43,11 @@ private:
     void handle_peer_list_request(PeerId peer, const Bytes& payload);
     void handle_peer_list_page(const Bytes& payload);
     void on_message(PeerId peer, StreamId stream, MessageType type, const Bytes& payload);
+    void update_membership(TimePoint now);
     void send_leave();
     void handle_cli_line(const std::string& line);
     void read_cli_input();
+    void finish_input_line();
 
     PeerOptions options_;
     Protocol::ReliableTransport transport_;
