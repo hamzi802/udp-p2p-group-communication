@@ -7,7 +7,7 @@ std::optional<cn::PeerRecord> PeerDirectory::find_peer(cn::PeerId id) const {
     if (found == peers_.end()) {
         return std::nullopt;
     }
-    return cn::PeerRecord{id, found->second.address};
+    return cn::PeerRecord{id, found->second.address, found->second.session};
 }
 
 std::vector<cn::PeerRecord> PeerDirectory::active_peers() const {
@@ -16,13 +16,16 @@ std::vector<cn::PeerRecord> PeerDirectory::active_peers() const {
     for (const auto& peer : peers_) {
         const cn::PeerId id = peer.first;
         const Entry& entry = peer.second;
-        records.push_back({id, entry.address});
+        records.push_back({id, entry.address, entry.session});
     }
     return records;
 }
 
-void PeerDirectory::upsert_peer(cn::PeerId id, const cn::NetAddress& address, TimePoint now) {
-    peers_.insert_or_assign(id, Entry{address, now, std::nullopt});
+void PeerDirectory::upsert_peer(cn::PeerId id,
+                                const cn::NetAddress& address,
+                                TimePoint now,
+                                std::uint64_t session) {
+    peers_.insert_or_assign(id, Entry{address, now, std::nullopt, session});
 }
 
 bool PeerDirectory::remove_peer(cn::PeerId id) {

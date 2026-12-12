@@ -16,9 +16,9 @@ struct ChunkFetchResult {
     Bytes bytes; // ELI5: contains the downloaded piece when successful.
 };
 
-class IPeerDirectory {
+class IStoragePeerDirectory {
 public:
-    virtual ~IPeerDirectory() = default; // ELI5: allow safe cleanup through this shared promise.
+    virtual ~IStoragePeerDirectory() = default; // ELI5: allow safe cleanup through this shared promise.
     virtual std::vector<PeerIdentity> active_peers() const = 0; // ELI5: return connected peers and their session values.
 };
 

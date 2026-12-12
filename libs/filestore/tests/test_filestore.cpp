@@ -225,7 +225,7 @@ struct FakeTransport final : ITransport { // ELI5: collect messages instead of u
     void set_callbacks(TransportCallbacks value) override { callbacks = std::move(value); } // ELI5: keep callbacks if the test installs any.
 };
 
-struct FakePeers final : IPeerDirectory { // ELI5: provide a test-controlled list of connected peers.
+struct FakePeers final : IStoragePeerDirectory { // ELI5: provide a test-controlled list of connected peers.
     std::vector<PeerIdentity> peers; // ELI5: let each scenario choose its active peers.
     std::vector<PeerIdentity> active_peers() const override { return peers; } // ELI5: return that chosen list.
 };

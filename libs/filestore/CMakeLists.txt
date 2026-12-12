@@ -12,3 +12,4 @@ target_link_libraries(cn_filestore PUBLIC cn::common cn::hashing)
 if(BUILD_TESTING)
     add_subdirectory(tests)
 endif()
+

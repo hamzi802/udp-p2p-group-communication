@@ -499,6 +499,12 @@ ValidationCounters ReliableTransport::stats() const
     return counters_;
 }
 
+uint64_t ReliableTransport::localSession() const
+{
+    std::lock_guard<std::mutex> lock(mu_);
+    return sessions_.localSessionTag();
+}
+
 bool ReliableTransport::hasAliveLink(cn::PeerId peer) const
 {
     std::lock_guard<std::mutex> lock(mu_);
@@ -521,6 +527,16 @@ bool ReliableTransport::linkAddress(cn::PeerId peer, cn::NetAddress& out_addr) c
 
     out_addr.ip   = ip_buf;
     out_addr.port = ntohs(link->address.port_be);
+    return true;
+}
+
+bool ReliableTransport::linkSession(cn::PeerId peer, uint64_t& out_remote_session) const
+{
+    std::lock_guard<std::mutex> lock(mu_);
+    const PeerLink* link = sessions_.findLink(peer);
+    if (link == nullptr || link->status != LinkStatus::Alive)
+        return false;
+    out_remote_session = link->remote_session;
     return true;
 }
 

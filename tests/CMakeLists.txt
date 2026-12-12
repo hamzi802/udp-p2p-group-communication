@@ -10,3 +10,10 @@ add_test(NAME peer_cli_chat_line_endings
     COMMAND ${CMAKE_COMMAND} -DPEER=$<TARGET_FILE:peer>
             -P ${CMAKE_CURRENT_SOURCE_DIR}/peer_cli_chat_line_endings.cmake)
 
+add_executable(p2p_e2e_tests integration/p2p_e2e_tests.cpp)
+target_link_libraries(p2p_e2e_tests PRIVATE
+    cn::common cn::rudp cn::membership cn::chat cn::filestore cn::filetransfer cn::hashing)
+target_compile_features(p2p_e2e_tests PRIVATE cxx_std_17)
+target_compile_options(p2p_e2e_tests PRIVATE -Wall -Wextra)
+add_test(NAME p2p_e2e_tests COMMAND p2p_e2e_tests)
+

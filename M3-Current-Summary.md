@@ -47,7 +47,8 @@ A few more facts that the code enforces:
 | File | What it does |
 |---|---|
 | `libs/common/include/common/file_types.hpp` | Shared names for a peer, a piece, and a file’s ID card |
-| `libs/common/include/common/storage_interfaces.hpp` | Promises for storing a piece, listing peers, sending metadata, and fetching a missing copy |
+| `libs/common/include/common/transport.hpp` | Shared promise for sending a message to a peer on a chosen stream |
+| `libs/common/include/common/storage_interfaces.hpp` | Promises for storing a piece, listing peers, and fetching a missing copy |
 | `libs/hashing/include/hashing/sha256.hpp` and `libs/hashing/src/module.cpp` | Fingerprints |
 | `libs/filestore/include/filestore/manifest.hpp` and `src/manifest.cpp` | Build and check the ID card |
 | `libs/filestore/include/filestore/placement.hpp` and `src/placement.cpp` | Decide which peers keep which copies |
@@ -89,7 +90,7 @@ classDiagram
 
     class ITransport {
         <<promise>>
-        send_reliable()
+        send(peer, stream, type, payload)
     }
     class IPeerDirectory {
         <<promise>>
@@ -245,18 +246,25 @@ The shared vocabulary. Again, the jobs are tiny comparison functions on the data
 | `message_type::manifest_page` | Type byte `0x32` | “Here is one page of fingerprints” | |
 | `message_type::have_page` | Type byte `0x33` | “Here is one page of my yes/no checklist” | |
 
-## `libs/common/include/common/storage_interfaces.hpp`
+## `libs/common/include/common/transport.hpp`
 
-The promises the chunk cabinet and the librarian rely on. `ChunkStore` and `FileStore` keep the piece-storage promise. `FileStore` also asks the other three promises for the peer list, for sending metadata, and for fetching a missing replica.
+The shared promise for sending a message over an established peer link. M1 implements the network behavior; M3 chooses the stream that matches each message type.
 
 | Name | Use | Purpose | Extra |
 |---|---|---|---|
-| `SendResult` | Answer from sending | Says whether a message was accepted | `ok` means accepted for sending. It does not mean the other computer stored a file |
+| `SendResult` | Answer from sending | Says whether the message was accepted into the transport | `ok` means queued, not that the other peer saved a chunk |
+| `ITransport` destructor | Cleanup | Allows safe cleanup through the shared interface | |
+| `ITransport::send` | `FileStore` sending metadata | Queues one message to a peer ID on a chosen stream | M3 uses stream 0 for catalog requests and file announcements, and stream 1 for manifest and HAVE pages. A non-`ok` result means the message was not queued and can be retried later |
+
+## `libs/common/include/common/storage_interfaces.hpp`
+
+The storage and membership promises the chunk cabinet and librarian rely on. The transport promise lives separately in `transport.hpp`. `ChunkStore` and `FileStore` keep the piece-storage promise. `FileStore` also asks for the peer list and for a missing replica.
+
+| Name | Use | Purpose | Extra |
+|---|---|---|---|
 | `ChunkFetchResult` | Answer from a download | Either an error, or the downloaded bytes | An empty error means success |
-| `ITransport` destructor | Cleanup | Lets the program delete a transport through the promise | |
-| `ITransport::send_reliable` | `FileStore` sending metadata | Queue one metadata message to one peer | If the result is not `ok`, the message was not sent. The caller may retry later. `ok` means the message was queued, not that the other peer stored the piece |
 | `IPeerDirectory` destructor | Cleanup | Same cleanup idea for the peer list | |
-| `IPeerDirectory::active_peers` | Deciding who is online | Returns remote peers that are connected | The caller adds itself when it needs the full group |
+| `IPeerDirectory::active_peers` | Deciding who is online | Returns connected peer IDs with their session values | The caller adds itself when it needs the full group |
 | `IChunkStore` destructor | Cleanup | Cleanup for anything that stores slices | |
 | `IChunkStore::has_chunk` | “Do we have it?” | True when that slice is stored | |
 | `IChunkStore::read_chunk` | Reading a slice | Copies the bytes into `output`, or returns an error | Callers must not trust bytes if an error is returned |
@@ -430,7 +438,7 @@ Hidden helpers inside `FileStore::Impl`. You do not call these from other files.
 | `emit` | Reporting events | Calls the listener | If the listener throws, the error is swallowed so logging cannot break storage |
 | `active_peers` | Building the group | Remote peers plus this computer, sorted, duplicates removed | Errors if one peer ID appears as two different sessions |
 | `is_active` | Membership check | This computer is always active. Others must be in the directory | |
-| `send_message` | One send | Calls `send_reliable` and records success or failure | Failure also emits `send_failed` |
+| `send_message` | One send | Calls shared `send` with the stream assigned to the message type and records success or failure | Failure also emits `send_failed` |
 | `merge` | Combining reports | Adds counts and failure lists | |
 | `send_local_have` | Telling one peer our checklist | Sends every have-page | Does nothing if we have no checklist yet |
 | `send_file` | Telling one peer about one file | Announce, then fingerprint pages, then our checklist | |
@@ -509,8 +517,8 @@ A checker that uses fake peers instead of the network. The fakes are small class
 | `synthetic_manifest` | Fake cards | Builds a valid card without reading a real file | Used when a test needs many pieces |
 | `test_manifest_and_chunk_store` | Scenario | Empty file, exact one-slice file, save, reload, damaged bytes, unsafe names | |
 | `test_wire_and_placement` | Scenario | Encode/decode and the two-peer placement warning | |
-| `SentMessage` | Fake network mail | Target, type, and bytes | |
-| `FakeTransport::send_reliable` | Pretend metadata delivery | Remembers the message and says ok | |
+| `SentMessage` | Fake network mail | Target peer ID, stream, type, and bytes | |
+| `FakeTransport::send` | Pretend metadata delivery | Remembers the message and says ok | Tests check that the M3 message used its assigned stream |
 | `FakePeers::active_peers` | The peer list for a placement plan | Returns whatever list the test set | |
 | `FakeFetcher::fetch_chunk` | Instead of a downloader | Queues the request, or returns false if the test set the queue to full | |
 | `FakeFetcher::take_next` | Test driver | Hands the oldest queued download back to the test | |

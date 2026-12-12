@@ -91,8 +91,10 @@ public:
     bool disconnect_peer(cn::PeerId peer);
 
     ValidationCounters stats() const;
+    uint64_t localSession() const;
     bool hasAliveLink(cn::PeerId peer) const;
     bool linkAddress(cn::PeerId peer, cn::NetAddress& out_addr) const;
+    bool linkSession(cn::PeerId peer, uint64_t& out_remote_session) const;
 
 private:
     struct PendingCallbacks {

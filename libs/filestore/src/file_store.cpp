@@ -82,7 +82,7 @@ struct FileStore::Impl : std::enable_shared_from_this<FileStore::Impl> { // ELI5
     std::filesystem::path data_directory; // ELI5: remember the full folder for managed files.
     PeerIdentity self; // ELI5: remember this peer's identity.
     cn::ITransport* transport{}; // ELI5: borrow the shared object that sends messages.
-    const IPeerDirectory* peers{}; // ELI5: borrow the object that lists connected peers.
+    const IStoragePeerDirectory* peers{}; // ELI5: borrow the object that lists connected peers.
     IChunkFetcher* fetcher{}; // ELI5: borrow the object that downloads missing pieces.
     EventHandler events; // ELI5: keep the optional event listener.
     ChunkStore chunks; // ELI5: manage pieces and metadata on disk.
@@ -99,7 +99,7 @@ struct FileStore::Impl : std::enable_shared_from_this<FileStore::Impl> { // ELI5
     Impl(std::filesystem::path directory,
          PeerIdentity identity,
          ITransport& transport_ref,
-         const IPeerDirectory& peer_directory,
+         const IStoragePeerDirectory& peer_directory,
          IChunkFetcher& chunk_fetcher,
          EventHandler event_handler)
         : data_directory(absolute_data_directory(std::move(directory))), // ELI5: store the data folder as a full path.
@@ -803,7 +803,7 @@ struct FileStore::Impl : std::enable_shared_from_this<FileStore::Impl> { // ELI5
 FileStore::FileStore(std::filesystem::path data_directory, // ELI5: receive the folder where data should be saved.
                      PeerIdentity self, // ELI5: receive this computer's identity.
                      cn::ITransport& transport, // ELI5: receive the shared message-sending service.
-                     const IPeerDirectory& peers, // ELI5: receive a connected-peer list service.
+                     const IStoragePeerDirectory& peers, // ELI5: receive a connected-peer list service.
                      IChunkFetcher& fetcher, // ELI5: receive a missing-piece download service.
                      EventHandler events) // ELI5: optionally receive a storage-event listener.
     : impl_(std::make_shared<Impl>(std::move(data_directory), self, transport, peers, fetcher, // ELI5: build the hidden coordinator state.

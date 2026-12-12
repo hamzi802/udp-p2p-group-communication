@@ -10,6 +10,7 @@ namespace cn {
 struct PeerRecord {
     PeerId id;
     NetAddress address;
+    std::uint64_t session = 0;
 };
 
 class IPeerDirectory {

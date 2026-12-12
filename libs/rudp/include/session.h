@@ -126,6 +126,7 @@ public:
     explicit SessionTable(uint32_t local_id);
 
     uint32_t localId() const { return local_id_; }
+    uint64_t localSessionTag() const { return local_session_tag_; }
 
     PeerLink* findLink(uint32_t peer_id);
     const PeerLink* findLink(uint32_t peer_id) const;
@@ -160,6 +161,7 @@ public:
 
 private:
     uint32_t local_id_;
+    uint64_t local_session_tag_;
     std::unordered_map<uint32_t, PeerLink> links_;
 };
 

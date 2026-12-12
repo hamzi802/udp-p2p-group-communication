@@ -149,12 +149,14 @@ const char* acceptResultText(AcceptResult result)
 }
 
 SessionTable::SessionTable()
-    : local_id_(generateNonZeroId())
+    : local_id_(generateNonZeroId()),
+      local_session_tag_(generateNonZeroSession())
 {
 }
 
 SessionTable::SessionTable(uint32_t local_id)
-    : local_id_(local_id != 0 ? local_id : generateNonZeroId())
+    : local_id_(local_id != 0 ? local_id : generateNonZeroId()),
+      local_session_tag_(generateNonZeroSession())
 {
 }
 

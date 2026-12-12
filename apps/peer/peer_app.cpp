@@ -2,12 +2,14 @@
 
 #include "bytes.h"
 #include "chat/module.hpp"
+#include "hashing/sha256.hpp"
 #include "protocol.h"
 
 #include <arpa/inet.h>
 #include <poll.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <charconv>
 #include <cstring>
@@ -23,10 +25,12 @@ using namespace std::chrono_literals;
 namespace Type = Protocol::PacketType;
 
 constexpr StreamId control_stream = 0;
+constexpr StreamId bulk_stream = 1;
 constexpr auto heartbeat_interval = 1s;
 constexpr auto peer_timeout = 5s;
 constexpr auto join_retry_interval = 500ms;
 constexpr auto peer_list_interval = 2s;
+constexpr auto storage_timer_interval = 500ms;
 constexpr auto leave_grace = 1s;
 constexpr int poll_interval_ms = 25;
 constexpr unsigned max_join_attempts = 12;
@@ -69,7 +73,103 @@ bool parse_bootstrap(std::string_view text, NetAddress& address) {
     return inet_pton(AF_INET, address.ip.c_str(), &ip) == 1 && is_unicast(ip);
 }
 
+std::string trim_copy(std::string_view sv) {
+    while (!sv.empty() && (sv.front() == ' ' || sv.front() == '\t')) {
+        sv.remove_prefix(1);
+    }
+    while (!sv.empty() && (sv.back() == ' ' || sv.back() == '\t')) {
+        sv.remove_suffix(1);
+    }
+    return std::string(sv);
+}
+
 } // namespace
+
+std::vector<PeerIdentity> PeerApp::StoragePeerDirectory::active_peers() const {
+    std::vector<PeerIdentity> result;
+    const auto records = dir_.active_peers();
+    result.reserve(records.size());
+    for (const auto& rec : records) {
+        if (rec.session != 0) {
+            result.push_back(PeerIdentity{rec.id, rec.session});
+        }
+    }
+    return result;
+}
+
+bool PeerApp::DownloadFetcher::fetch_chunk(PeerIdentity source,
+                                           const ChunkKey& key,
+                                           std::uint32_t expected_size,
+                                           Completion completion) {
+    return fetch_with_redirect(source, key, expected_size, std::move(completion), 2);
+}
+
+bool PeerApp::DownloadFetcher::fetch_with_redirect(PeerIdentity source,
+                                                   const ChunkKey& key,
+                                                   std::uint32_t expected_size,
+                                                   Completion completion,
+                                                   int redirects_left) {
+    if (!completion) {
+        return false;
+    }
+    if (source.id == self_.id) {
+        Bytes bytes;
+        const std::error_code ec = store_.read_chunk(key, bytes);
+        if (!ec) {
+            if (bytes.size() != expected_size) {
+                completion(ChunkFetchResult{std::make_error_code(std::errc::protocol_error), {}});
+                return true;
+            }
+            completion(ChunkFetchResult{{}, std::move(bytes)});
+            return true;
+        }
+        if (redirects_left > 0) {
+            bool had_remote = false;
+            for (const auto& h : store_.confirmed_holders(key)) {
+                if (h.id != self_.id) {
+                    had_remote = true;
+                    if (fetch_with_redirect(h, key, expected_size, completion, redirects_left - 1)) {
+                        return true;
+                    }
+                }
+            }
+            if (had_remote) {
+                return false;
+            }
+        }
+        completion(ChunkFetchResult{ec, {}});
+        return true;
+    }
+
+    auto wrapped = [this, source, key, expected_size, redirects_left,
+                    done = std::move(completion)](ChunkFetchResult r) mutable {
+        if (r.error && redirects_left > 0) {
+            if (store_.has_chunk(key)) {
+                Bytes bytes;
+                const std::error_code ec = store_.read_chunk(key, bytes);
+                if (!ec && bytes.size() == expected_size) {
+                    done(ChunkFetchResult{{}, std::move(bytes)});
+                    return;
+                }
+            }
+            const auto holders = store_.confirmed_holders(key);
+            PeerIdentity fallback{};
+            for (const auto& h : holders) {
+                if (h.id != source.id && h.id != self_.id) {
+                    fallback = h;
+                    break;
+                }
+            }
+            if (fallback.id != 0 &&
+                fetch_with_redirect(fallback, key, expected_size, done, redirects_left - 1)) {
+                return;
+            }
+        }
+        done(std::move(r));
+    };
+
+    return remote_.fetch_chunk(source, key, expected_size, std::move(wrapped));
+}
 
 std::optional<PeerOptions> parse_peer_options(int argc, char* argv[]) {
     PeerOptions options;
@@ -102,6 +202,7 @@ std::optional<PeerOptions> parse_peer_options(int argc, char* argv[]) {
 }
 
 PeerApp::PeerApp(PeerOptions options) : options_(std::move(options)) {}
+PeerApp::~PeerApp() = default;
 
 int PeerApp::run() {
     std::error_code error;
@@ -115,6 +216,24 @@ int PeerApp::run() {
         std::cerr << "Cannot bind UDP port " << options_.port << '\n';
         return 1;
     }
+
+    const PeerIdentity self{transport_.local_id(), transport_.localSession()};
+    file_transfer_ = std::make_unique<filetransfer::FileTransfer>(
+        transport_, filetransfer::FileTransferOptions{8, std::chrono::milliseconds(3000)});
+    file_store_ = std::make_unique<filestore::FileStore>(
+        options_.data_dir, self, transport_, storage_peers_, *file_transfer_,
+        [](const filestore::StorageEvent& ev) {
+            using Kind = filestore::StorageEventKind;
+            if (ev.kind == Kind::manifest_received ||
+                ev.kind == Kind::replica_repaired ||
+                ev.kind == Kind::replica_unavailable ||
+                ev.kind == Kind::storage_error) {
+                std::cout << "[storage] " << ev.detail << '\n';
+            }
+        });
+    file_transfer_->setStore(*file_store_);
+    download_fetcher_ = std::make_unique<DownloadFetcher>(self, *file_store_, *file_transfer_);
+
     TransportCallbacks callbacks;
     callbacks.on_message = [this](PeerId peer, StreamId stream, MessageType type, const Bytes& payload) {
         on_message(peer, stream, type, payload);
@@ -122,6 +241,7 @@ int PeerApp::run() {
     callbacks.on_link_established = [this](PeerId peer) { on_link_established(peer); };
     callbacks.on_link_failed = [this](PeerId peer, LinkFailReason reason) { on_link_failed(peer, reason); };
     transport_.set_callbacks(std::move(callbacks));
+
     std::cout << std::unitbuf << "Peer " << transport_.local_id()
               << " listening on UDP port " << transport_.boundPort() << '\n';
     if (options_.bootstrap) {
@@ -148,6 +268,13 @@ int PeerApp::run() {
         update_membership(Clock::now());
     }
 
+    for (auto& job : downloads_) {
+        if (job && job->running()) {
+            job->cancel();
+        }
+    }
+    downloads_.clear();
+
     send_leave();
     const auto deadline = Clock::now() + leave_grace;
     while (Clock::now() < deadline && !directory_.active_peers().empty()) {
@@ -168,6 +295,25 @@ void PeerApp::update_membership(TimePoint now) {
         next_peer_list_request_ = now + peer_list_interval;
         for (const PeerRecord& peer : directory_.active_peers()) {
             request_peer_list(peer.id);
+        }
+    }
+
+    if (now >= next_storage_timer_) {
+        next_storage_timer_ = now + storage_timer_interval;
+        if (file_transfer_) {
+            file_transfer_->onTimer();
+        }
+        for (auto& job : downloads_) {
+            if (job && job->running()) {
+                job->tick();
+            }
+        }
+        downloads_.erase(
+            std::remove_if(downloads_.begin(), downloads_.end(),
+                           [](const auto& job) { return !job || job->finished(); }),
+            downloads_.end());
+        if (file_store_) {
+            file_store_->on_timer();
         }
     }
 }
@@ -203,16 +349,35 @@ void PeerApp::retry_pending_joins(TimePoint now) {
 
 void PeerApp::on_link_established(PeerId peer) {
     NetAddress address;
-    if (!leaving_ && transport_.linkAddress(peer, address)) {
+    std::uint64_t remote_session = 0;
+    if (!leaving_ && transport_.linkAddress(peer, address) &&
+        transport_.linkSession(peer, remote_session)) {
         pending_joins_.erase({address.ip, address.port});
-        directory_.upsert_peer(peer, address, Clock::now());
+        directory_.upsert_peer(peer, address, Clock::now(), remote_session);
         request_peer_list(peer);
+        if (file_store_) {
+            file_store_->on_peer_joined(PeerIdentity{peer, remote_session});
+        }
     }
 }
 
 void PeerApp::on_link_failed(PeerId peer, LinkFailReason reason) {
+    const auto rec = directory_.find_peer(peer);
+    const std::uint64_t session = rec ? rec->session : 0;
+
     if (directory_.remove_peer(peer)) {
         std::cout << "Peer " << peer << " disconnected (" << linkFailReasonText(reason) << ")\n";
+    }
+    if (file_transfer_) {
+        file_transfer_->onLinkFailed(peer, reason);
+    }
+    for (auto& job : downloads_) {
+        if (job && job->running()) {
+            job->onPeerDown(peer);
+        }
+    }
+    if (file_store_ && session != 0) {
+        file_store_->on_peer_left(PeerIdentity{peer, session});
     }
 }
 
@@ -284,31 +449,62 @@ void PeerApp::handle_peer_list_page(const Bytes& payload) {
 }
 
 void PeerApp::on_message(PeerId peer, StreamId stream, MessageType type, const Bytes& payload) {
-    if (leaving_ || stream != control_stream || !directory_.find_peer(peer)) {
+    const auto rec = directory_.find_peer(peer);
+    if (leaving_ || !rec) {
         return;
     }
-    switch (type) {
-    case Type::CHAT:
-        chat::receive_chat(peer, std::string(payload.begin(), payload.end()));
-        break;
-    case Type::HEARTBEAT:
-        if (payload.size() == heartbeat_size) {
-            directory_.record_heartbeat(peer, Protocol::readU64(payload.data()), Clock::now());
+
+    if (stream == control_stream) {
+        switch (type) {
+        case Type::CHAT:
+            chat::receive_chat(peer, std::string(payload.begin(), payload.end()));
+            break;
+        case Type::HEARTBEAT:
+            if (payload.size() == heartbeat_size) {
+                directory_.record_heartbeat(peer, Protocol::readU64(payload.data()), Clock::now());
+            }
+            break;
+        case Type::LEAVE:
+            if (payload.empty()) {
+                transport_.disconnect_peer(peer);
+            }
+            break;
+        case Type::PEER_LIST_REQUEST:
+            handle_peer_list_request(peer, payload);
+            break;
+        case Type::PEER_LIST_PAGE:
+            handle_peer_list_page(payload);
+            break;
+        case Type::CATALOG_REQUEST:
+        case Type::FILE_ANNOUNCE:
+            if (file_store_ && rec->session != 0) {
+                file_store_->on_message(PeerIdentity{peer, rec->session}, type, payload);
+            }
+            break;
+        default:
+            break;
         }
-        break;
-    case Type::LEAVE:
-        if (payload.empty()) {
-            transport_.disconnect_peer(peer);
+        return;
+    }
+
+    if (stream == bulk_stream) {
+        switch (type) {
+        case Type::MANIFEST_PAGE:
+        case Type::HAVE_PAGE:
+            if (file_store_ && rec->session != 0) {
+                file_store_->on_message(PeerIdentity{peer, rec->session}, type, payload);
+            }
+            break;
+        case Type::CHUNK_REQUEST:
+        case Type::CHUNK_DATA:
+        case Type::CHUNK_ERROR:
+            if (file_transfer_) {
+                file_transfer_->onMessage(peer, type, payload);
+            }
+            break;
+        default:
+            break;
         }
-        break;
-    case Type::PEER_LIST_REQUEST:
-        handle_peer_list_request(peer, payload);
-        break;
-    case Type::PEER_LIST_PAGE:
-        handle_peer_list_page(payload);
-        break;
-    default:
-        break;
     }
 }
 
@@ -322,11 +518,145 @@ void PeerApp::send_leave() {
     }
 }
 
+void PeerApp::handle_share_command(const std::string& path_arg) {
+    if (!file_store_) {
+        std::cout << "File store unavailable\n";
+        return;
+    }
+    const std::string path = trim_copy(path_arg);
+    if (path.empty()) {
+        std::cout << "Usage: /share <file_path>\n";
+        return;
+    }
+    try {
+        const FileManifest m = file_store_->share_file(path);
+        std::cout << "Shared " << m.display_name
+                  << " id=" << hashing::to_hex(m.file_id)
+                  << " size=" << m.file_size
+                  << " chunks=" << m.chunk_count << '\n';
+    } catch (const std::exception& ex) {
+        std::cout << "Share failed: " << ex.what() << '\n';
+    }
+}
+
+void PeerApp::handle_files_command() {
+    if (!file_store_) {
+        std::cout << "Catalog unavailable\n";
+        return;
+    }
+    const auto files = file_store_->catalog();
+    std::cout << "Catalog (" << files.size() << ")\n";
+    for (const auto& m : files) {
+        std::uint32_t available_chunks = 0;
+        for (std::uint32_t i = 0; i < m.chunk_count; ++i) {
+            if (!file_store_->confirmed_holders({m.file_id, i}).empty()) {
+                ++available_chunks;
+            }
+        }
+        std::cout << hashing::to_hex(m.file_id) << ' ' << m.display_name
+                  << " size=" << m.file_size
+                  << " chunks=" << available_chunks << '/' << m.chunk_count << '\n';
+    }
+}
+
+void PeerApp::handle_get_command(const std::string& query_raw) {
+    if (!file_store_ || !download_fetcher_) {
+        std::cout << "Download service unavailable\n";
+        return;
+    }
+    const std::string query = trim_copy(query_raw);
+    if (query.empty()) {
+        std::cout << "Usage: /get <file_id_or_name>\n";
+        return;
+    }
+
+    const auto files = file_store_->catalog();
+    std::vector<FileManifest> matches;
+    for (const auto& m : files) {
+        const std::string hex = hashing::to_hex(m.file_id);
+        if (hex == query || m.display_name == query ||
+            (query.size() >= 6 && hex.rfind(query, 0) == 0)) {
+            matches.push_back(m);
+        }
+    }
+    if (matches.empty()) {
+        std::cout << "No matching file in catalog for: " << query << '\n';
+        return;
+    }
+    if (matches.size() > 1) {
+        std::cout << "Ambiguous file query (" << matches.size() << " matches); use full file ID\n";
+        return;
+    }
+
+    const FileManifest& manifest = matches.front();
+    const PeerId my_id = transport_.local_id();
+    std::vector<std::vector<PeerIdentity>> holders(manifest.chunk_count);
+    for (std::uint32_t i = 0; i < manifest.chunk_count; ++i) {
+        const auto confirmed = file_store_->confirmed_holders({manifest.file_id, i});
+        for (const auto& h : confirmed) {
+            if (h.id != my_id) {
+                holders[i].push_back(h);
+            }
+        }
+        for (const auto& h : confirmed) {
+            if (h.id == my_id) {
+                holders[i].push_back(h);
+            }
+        }
+    }
+
+    const std::filesystem::path out_dir = options_.data_dir / "downloads";
+    std::error_code dir_ec;
+    std::filesystem::create_directories(out_dir, dir_ec);
+    if (dir_ec) {
+        std::cout << "Cannot create downloads directory: " << dir_ec.message() << '\n';
+        return;
+    }
+
+    auto job = std::make_unique<filetransfer::DownloadJob>(
+        *download_fetcher_, manifest, std::move(holders), out_dir);
+    const std::string name = manifest.display_name;
+    const std::string out_path = job->outputPath().string();
+
+    const std::error_code start_ec = job->start([name, out_path](std::error_code ec) {
+        if (!ec) {
+            std::cout << "Downloaded " << name << " -> " << out_path << '\n';
+        } else {
+            std::cout << "Download failed " << name << ": " << ec.message() << '\n';
+        }
+    });
+    if (start_ec) {
+        std::cout << "Cannot start download: " << start_ec.message() << '\n';
+        return;
+    }
+    if (job->running()) {
+        std::cout << "Downloading " << name << " -> " << out_path << '\n';
+        downloads_.push_back(std::move(job));
+    }
+}
+
 void PeerApp::handle_cli_line(const std::string& line) {
     if (line == "/leave") {
         leaving_ = true;
         return;
     }
+    if (line == "/help") {
+        std::cout << "Commands: /peers, /share <path>, /files, /get <id_or_name>, /leave\n";
+        return;
+    }
+    if (line == "/share" || line.rfind("/share ", 0) == 0) {
+        handle_share_command(line.size() > 7 ? line.substr(7) : "");
+        return;
+    }
+    if (line == "/files" || line == "/catalog") {
+        handle_files_command();
+        return;
+    }
+    if (line == "/get" || line.rfind("/get ", 0) == 0) {
+        handle_get_command(line.size() > 5 ? line.substr(5) : "");
+        return;
+    }
+
     const std::vector<PeerRecord> active = directory_.active_peers();
     if (line == "/peers") {
         std::cout << "Active peers (" << active.size() << ")\n";

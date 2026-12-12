@@ -1,147 +1,155 @@
-# M4 Work Summary: Transfers and Failover
+# M4 work summary: downloads, failover, verification, tests
 
-**Role:** M4 (downloads, failover and verification)
-**Project:** Peer to Peer Chat and File Sharing, C++17, Linux, UDP
-**Repository:** `hamzi802/udp-p2p-group-communication` (branch `main`)
-**My folders:** `libs/filetransfer/` and `apps/download_demo/`
-
----
+Owner: M4 (Hamza Yousuf, GitHub `hamzayousuf717-ops`)
+Repo: `hamzi802/udp-p2p-group-communication`
+Branch: `feature/m4-on-m_udp` (built on M1's `m_udp` plus main)
+Pull request: **#62**, from `feature/m4-on-m_udp` into `m_udp`
+Last pushed commit when this was written: `11cb819`
 
 ## 1. What I built
 
-Three independent pieces plus a demo program. None of them needs a network or another module; they depend only on `common`.
+All code is in `libs/filetransfer/` (namespace `cn::filetransfer`, library
+`cn_filetransfer` / alias `cn::filetransfer`). It depends only on `cn::common`
+and `cn::hashing`.
 
-| Piece | Job | Files |
+| Piece | Job | Where it is |
 |---|---|---|
-| **ChunkScheduler** | Decides which source supplies which chunk, limits requests in flight, and moves a chunk to another holder when a source fails | `libs/filetransfer/include/filetransfer/chunk_scheduler.hpp`, `libs/filetransfer/src/chunk_scheduler.cpp` |
-| **BlockAssembler** | Collects the numbered 1024-byte blocks of one chunk and rebuilds the chunk in the right order | `libs/filetransfer/include/filetransfer/block_assembler.hpp`, `libs/filetransfer/src/block_assembler.cpp` |
-| **OutputWriter** | Writes each finished chunk into the output file at `index x 16384` and rejects unsafe file names | `libs/filetransfer/include/filetransfer/output_writer.hpp`, `libs/filetransfer/src/output_writer.cpp` |
-| **download_demo** | Shows the scheduler with two fake sources | `apps/download_demo/main.cpp` |
+| ChunkScheduler | Chooses which source supplies which chunk, bounds requests in flight, moves a chunk to another holder on failure; `requeue()` puts a chunk back without blaming the source when the local queue is full | merged earlier; `requeue` added in PR #62 |
+| BlockAssembler | Collects the numbered blocks of a chunk and rebuilds it, ignoring duplicates and out-of-order blocks | merged earlier |
+| OutputWriter | Writes verified chunks at the right offset (index x 16384); rejects unsafe file names | merged earlier |
+| Chunk codec (`chunk_messages`) | Encodes/decodes CHUNK_REQUEST (0x50), CHUNK_DATA (0x51), CHUNK_ERROR (0x52); rejects malformed payloads | PR #62 |
+| FileTransfer | Implements `IChunkFetcher` over `ITransport`; fetches one chunk from one peer | PR #62 |
+| DownloadJob | Downloads a whole file from several sources with verification and failover | PR #62 |
+| `scripts/make_fixtures.sh` | Creates 8 reproducible demo files (2 to 8 MiB) plus `SHA256SUMS` | PR #62 |
+| `docs/reports/transfer.md` | Report with design, API, packet flow, evidence and honest limits | PR #62 |
 
-Unit tests are in `libs/filetransfer/tests/`:
-`test_scheduler.cpp`, `test_block_assembler.cpp`, `test_output_writer.cpp`.
+### Wire format (big-endian, stream 1, payload at most 1152 bytes)
 
----
+- CHUNK_REQUEST, 44 bytes: file id (32), request id (8), chunk index (4)
+- CHUNK_DATA, 48-byte header plus 1 to 1024 bytes of data: the request fields,
+  block index (2), block count (2)
+- CHUNK_ERROR, 45 bytes: the request fields plus an error code
+  (1 = NotFound, 2 = Busy, 3 = BadRequest)
 
-## 2. How each piece works
+### FileTransfer behaviour
 
-### ChunkScheduler
-- Input: for every chunk, the list of peers that hold it.
-- `next()` returns "ask source S for chunk N". It prefers the source with the fewest requests in flight.
-- Bounded concurrency: at most 2 requests per source and 4 in total (defaults).
-- `markDone(chunk)` marks a chunk finished.
-- `markSourceDown(source)` returns that source's unfinished chunks to pending. Each chunk remembers which sources it already tried, so the next call picks another holder.
-- `retryElsewhere(chunk)` does the same for one chunk (timeout or bad hash).
-- If every holder of a chunk is down or already tried, `failed()` becomes true. The download fails explicitly instead of hanging.
-- It never touches data or the network, so it can be tested alone.
+- Single-threaded and non-blocking.
+- Registers the request before sending it.
+- 3 second timeout that restarts whenever progress arrives.
+- Late data for a finished or abandoned request is ignored.
+- A link failure cancels the queued messages for that peer and fails its fetches.
+- At most 8 active fetches by default.
+- Never calls `set_callbacks`; the application owns the transport callbacks and
+  forwards types 0x50-0x52 to `FileTransfer::onMessage`.
+- API: `fetch_chunk(source, key, expected_size, completion)`, `onMessage`,
+  `onLinkFailed`, `onTimer`, `setStore`.
 
-### BlockAssembler
-- A 16 KiB chunk travels as up to 16 blocks of at most 1024 bytes.
-- `addBlock(index, blockCount, bytes)` returns one of: `Accepted`, `Duplicate`, `BadIndex`, `BadSize`, `BadBlockCount`.
-- Blocks are stored by index, so arrival order does not matter.
-- A duplicate block (a retry) is ignored and changes nothing.
-- Block numbers start at 0, so a 3-block chunk has indexes 0, 1, 2. Index 3 is rejected.
-- Only the last block of a chunk may be shorter than 1024 bytes.
-- `complete()` is true when every block has arrived; `data()` returns the rebuilt chunk.
+### DownloadJob behaviour
 
-### OutputWriter
-- Chunk `i` is written at byte offset `i x 16384`, so chunks can arrive in any order.
-- Every chunk must have exactly the right size. Only the last chunk may be shorter, and its size is computed from the file size.
-- Writing the same chunk twice is not double-counted.
-- `isSafeFileName()` rejects empty names, `.`, `..`, and names containing `/`, `\` or a NUL byte, so a download cannot escape its folder.
-- Failures (bad name, cannot open, disk write error) come back as a result code, never a crash.
+- `DownloadJob(fetcher, manifest, holders, outputDir, options)`, then
+  `start(done)`, `tick()`, `onPeerDown(peerId)`, `cancel()`, `stats()`.
+- Asks the scheduler which source gets which chunk, then calls `fetch_chunk`.
+- Checks every answer for size and SHA-256 against the manifest before it is
+  written. A bad chunk is retried from another source and never reaches the disk.
+- If a peer goes down, all its unfinished chunks move to other holders. Late
+  answers from an abandoned attempt are ignored.
+- If the local fetch queue refuses a request, the chunk is put back without
+  blaming the source and retried on `tick()`; after too many refusals in a row
+  the job fails with `resource_unavailable_try_again`.
+- When every chunk is written, the whole file is hashed and compared with the
+  file id. A mismatch fails the job with `bad_message`.
+- On any failure the partial file is deleted (plain files only, never a device).
+- `done` receives an empty `std::error_code` only if the file is complete and
+  its SHA-256 equals the file id. If no holder is left for a chunk, the error is
+  `host_unreachable`.
+- Supports only 16 KiB chunks (an OutputWriter limit). With another chunk size,
+  `start()` returns `invalid_argument` instead of writing a broken file.
 
----
+## 2. Tests and evidence
 
-## 3. Results and what they prove
+Plain CTest, no GoogleTest. Added in PR #62:
 
-### Scheduler demo (two sources, one fails)
-```
-[req 1] ask A for chunk 0
-[req 2] ask B for chunk 1
-[req 3] ask A for chunk 2
-[req 4] ask B for chunk 3
-...
-!! source B went down, switching unfinished work to A
-[req 4] FAILED: source B unavailable, chunk 3 retried elsewhere
-[req 8] ask A for chunk 3
-...
-original checksum: 8626053
-rebuilt  checksum: 8626053
-SUCCESS: file rebuilt correctly after source B stopped
-```
-- Different chunks go to different sources, and every request has an ID.
-- No more than 4 requests are in flight at once.
-- When B goes down, its unfinished chunks are re-requested from A as new requests.
-- The `FAILED` lines are B's cancelled requests, not real errors.
-- Matching checksums show the file is correct even though a source died.
+- `filetransfer_chunk_messages`
+- `filetransfer_file_transfer`
+- `filetransfer_download_job`
+- scheduler test extended with `requeue`
 
-### Scheduler failure demo (all copies lost)
-```
-!! source A went down
-!! source B went down
-EXPECTED FAILURE: chunk 0 has no reachable copy
-```
-- When every holder is gone, the scheduler reports failure clearly.
+Result: **19 of 19 tests pass** locally. CI showed a green tick on commit
+`ac2482c` (the DownloadJob commit) in PR #62.
 
-### BlockAssembler
-```
-block 2 of 3 (100 bytes) -> Accepted   received 1/3
-block 0 of 3 (1024 bytes) -> Accepted   received 2/3
-block 0 of 3 (1024 bytes) -> Duplicate (ignored)   received 2/3
-block 3 of 3 (1024 bytes) -> BadIndex (rejected)   received 2/3
-block 1 of 3 (2000 bytes) -> BadSize (rejected)   received 2/3
-block 1 of 3 (1024 bytes) -> Accepted   received 3/3
-complete: yes
-rebuilt size: 2148 bytes
-byte 0=a  byte 1024=b  last byte=c
-```
-- Blocks arrive out of order, yet the chunk is rebuilt in the right order.
-- The duplicate changes nothing, and the bad index and oversized block are rejected.
-- 1024 + 1024 + 100 = 2148 bytes.
+DownloadJob has 16 scenarios, using a fake fetcher:
 
-### OutputWriter
-```
-open: Ok, chunks in file: 3
-chunk 2 (8192 bytes) -> Ok   written 1/3
-chunk 0 (16384 bytes) -> Ok   written 2/3
-chunk 0 (16384 bytes) -> Ok   written 2/3
-chunk 5 (16384 bytes) -> BadIndex (rejected)   written 2/3
-chunk 1 (100 bytes) -> BadSize (rejected)   written 2/3
-chunk 1 (16384 bytes) -> Ok   written 3/3
-complete: yes
-unsafe name ../evil -> BadName (rejected)
-```
+1. happy path with two sources
+2. corrupt chunk retried from another source
+3. corrupt chunk from every source (fails, no partial file left)
+4. wrong chunk size from a source
+5. missing chunk: fallback to another source, and failure when it is the only holder
+6. full queue: retried, not fatal
+7. full queue forever: gives up
+8. write failure (disk full, simulated with `/dev/full`)
+9. source crash: chunks fail over, stale answers ignored
+10. all sources crash
+11. wrong final file hash
+12. cancel
+13. job destroyed before late answers arrive
+14. bad setup (wrong holder list, unsafe name, unsupported chunk size, second start)
+15. chunk with no holder
+16. empty file
 
-| Check on the written file | Result | Meaning |
-|---|---|---|
-| file size | `40960` | 16384 + 16384 + 8192, short last chunk has the right size |
-| first 3 bytes | `aaa` | chunk 0 is at the start |
-| last 3 bytes | `ccc` | chunk 2 is at the end although it was written first |
+During development the tests were also compiled with strict warnings and run
+under AddressSanitizer and UBSan, and a deliberate mutation (removing the hash
+check) made the corrupt-chunk tests fail, which shows they really check it.
 
-### Test summary
-```
-100% tests passed, 0 tests failed out of 8
-```
-My scheduler, BlockAssembler and OutputWriter tests, the 2 demo tests, and the team's 3 tests.
+Commands:
 
----
+    cmake -S . -B build -G Ninja
+    cmake --build build --parallel
+    ctest --test-dir build --output-on-failure
+    ./build/apps/download_demo/download_demo --demo
+    ./build/apps/download_demo/download_demo --demo-fail
 
-## 4. How the pieces fit together
+## 3. Demo fixtures
 
-1. The scheduler chooses the source for each chunk.
-2. The chunk arrives as blocks.
-3. BlockAssembler rebuilds the chunk from the blocks.
-4. The chunk hash is checked against the manifest.
-5. OutputWriter saves the chunk at its offset in the output file.
-6. If a source fails, the scheduler moves the unfinished chunk to another holder.
-7. If no holder is left, the download fails explicitly.
+    scripts/make_fixtures.sh            # writes ./fixtures and fixtures/SHA256SUMS
+    (cd fixtures && sha256sum -c SHA256SUMS)
 
----
+Eight files, all at least 2 MiB, some ending in a partial chunk on purpose
+(`+1 byte`, `+12345 bytes`, `16 KiB - 1`). Content is pseudo-random with fixed
+seeds, so every computer gets identical files and the same checksums
+(first checksum starts `9c2e7eed`, last starts `75c741aa`). `fixtures/` is
+ignored by git.
 
-## 5. Limitations
+## 4. Git history of this part
 
-- The demo uses in-memory fake sources, not real UDP.
-- The demo completes requests one at a time, although the scheduler allows several in flight.
-- The demo uses a simple FNV checksum instead of SHA-256.
-- The three pieces are tested separately with unit tests and are not joined to the real network yet.
+- ChunkScheduler, BlockAssembler, OutputWriter, report and demo: merged to main
+  earlier (scheduler as PR #56).
+- Rebuilt on M1's `m_udp` as `feature/m4-on-m_udp` (the first attempt was backed
+  up as `backup/my-skeleton`).
+- `ac2482c` Add DownloadJob: whole-file download with failover and verification
+- `0479577` Update M4 report with FileTransfer, DownloadJob and real test evidence
+- `11cb819` Add fixtures script for the final demo
+
+## 5. Honest limits
+
+- Everything was tested with fake transports and fake sources. Real UDP between
+  computers, packet loss and a real killed process are still to be shown.
+- On this branch the `peer` app is still a scaffold ("Networking and
+  file-sharing features are not implemented yet"). It has no `/get` and does not
+  use FileTransfer or DownloadJob. The application wiring belongs to the app
+  owner, not to M4.
+- DownloadJob supports only 16 KiB chunks. M2/M3's manifests must use that size.
+- Resuming a partial download is not implemented; a failed download deletes the
+  partial file.
+- `download_demo` still uses a simple checksum and in-memory sources.
+- On `main` the report is still the older version until `m_udp` is merged there.
+- CI needs `libssl-dev` (OpenSSL), otherwise CMake cannot find it.
+
+## 6. What the app owner must wire (sent to Musab and Hamza)
+
+1. Create FileTransfer before FileStore, then call `setStore`.
+2. Forward message types 0x50, 0x51, 0x52 to `FileTransfer::onMessage`.
+3. Call `onLinkFailed` when a link fails and `onTimer` from the periodic loop.
+4. For `/get`: build a DownloadJob with the manifest, the holders from
+   `FileStore::confirmed_holders` for every chunk, and an output folder; call
+   `start(done)`, then `tick()` from the timer and `onPeerDown(peerId)` when a
+   peer leaves.

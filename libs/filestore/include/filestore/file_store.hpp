@@ -60,7 +60,7 @@ public:
     FileStore(std::filesystem::path data_directory, // ELI5: choose the folder for saved data.
               PeerIdentity self, // ELI5: tell the store which peer it represents.
               cn::ITransport& transport, // ELI5: provide the shared way to message peers on protocol streams.
-              const IPeerDirectory& peers, // ELI5: provide the current peer list.
+              const IStoragePeerDirectory& peers, // ELI5: provide the current peer list.
               IChunkFetcher& fetcher, // ELI5: provide a way to download missing pieces.
               EventHandler events = {}); // ELI5: optionally provide a listener for storage events.
     ~FileStore(); // ELI5: clean up the coordinator's hidden state.
