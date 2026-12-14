@@ -2,7 +2,7 @@
 
 Decentralized group chat and distributed file sharing in **C++17 on Linux**, using UDP with reliability implemented by the team. Every peer runs the same application; no central application server or storage is required.
 
-**Current status:** buildable project skeleton only. Networking, membership, chat, storage and transfers are assigned work, not implemented features. The demo programs currently show help/version information.
+The integrated peer app supports live peer discovery, group chat, file sharing, and downloads. Run it from the terminal or launch the browser workspace.
 
 ## Team
 
@@ -15,7 +15,7 @@ Decentralized group chat and distributed file sharing in **C++17 on Linux**, usi
 
 ## Build and run
 
-Requires Linux, a C++17 compiler, CMake 3.16+ and a build tool such as Make or Ninja. GitHub CI uses the CMake/CTest supplied by its runner.
+Requires Linux, a C++17 compiler, OpenSSL development headers, CMake 3.16+ and a build tool such as Make or Ninja. GitHub CI uses the CMake/CTest supplied by its runner.
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
@@ -24,7 +24,33 @@ ctest --test-dir build --output-on-failure
 ./build/apps/peer/peer --help
 ```
 
-If your installed CTest supports it, add `--no-tests=error` so an empty test suite fails. CI enables this. The initial C++ checks validate only the executable scaffold. Each member must add tests for their own feature.
+If your installed CTest supports it, add `--no-tests=error` so an empty test suite fails. CI enables this.
+
+### Run the native Qt GUI
+
+With Qt 6 installed, run these commands from the repository root. Repeat the last command whenever you want to reopen an already-built app.
+
+```bash
+cmake -S . -B build -DBUILD_PEER_QT=ON
+cmake --build build --target peer_qt --parallel
+./build/apps/peer/peer_qt
+```
+
+In the app, click **Quick Guide** or press **F1** to see how to host, join, chat, and share files. To connect two laptops on the same Wi-Fi, click **Start peer** on the first laptop and copy its join address into the second laptop’s **Join address** field. Click **Start peer** on the second laptop to join. The app picks a UDP port and data folder for each peer automatically. See the [Qt desktop guide](docs/peer-qt.md) for dependencies, Qt Creator setup, and troubleshooting.
+
+### Browser workspace
+
+Build the peer executable as above, then launch the workspace with Python 3 and a web browser.
+
+```bash
+python3 apps/peer/gui.py
+```
+
+If a browser does not open automatically, copy the printed `http://127.0.0.1:…` URL into your browser. Click **Start peer** on the first computer. The GUI picks an available UDP port and creates a separate data directory for that workspace. Copy the join address shown in the first tab, paste it into **Join a group** in the second workspace, and click **Start peer** there. Use **Advanced settings** in the GUI if you want to choose a port or folder yourself.
+
+Use **Chat** to send messages. In **Files**, choose **Share file** or click **Download** beside a catalog entry. Downloads go into `downloads/` inside that peer's data directory. **Activity** shows transfer results and backend messages. **Leave** shuts down the local peer and keeps the workspace available.
+
+For peers on the same Wi-Fi, pick the address marked with the first computer's Wi-Fi interface. For two tabs on one computer, pick **This computer only**. See the [Peer Workspace guide](docs/peer-workspace.md) for troubleshooting and how the interface talks to the C++ peer.
 
 ## Networking: what to use
 
@@ -40,7 +66,7 @@ For this Linux C++17 project, use the operating system's **POSIX UDP socket API*
 
 These are system headers, not GitHub libraries. On Linux with a working C++ compiler, CMake does not need an extra networking `find_package` or library link for this socket API. Start M1's standalone demo on one computer with `127.0.0.1` and two different ports such as `5001` and `5002`; move to LAN IP addresses during integration.
 
-**M2 (Hamza):** Keep working on [peer list and chat #48](https://github.com/hamzi802/udp-p2p-group-communication/issues/48) with `std::vector` and a fake message sender. Your `ip_addr` and `port_no` are data for now; your code does not open a socket yet. At [integration #52](https://github.com/hamzi802/udp-p2p-group-communication/issues/52), connect your chat send/receive functions to M1's transport. M3 uses local C++ file I/O for chunks; M4 tests downloads with fake sources before connecting to the same transport.
+The integrated peer app uses M1's transport for M2 membership and chat, M3 chunk storage, and M4 transfers. See [integration issue #52](https://github.com/hamzi802/udp-p2p-group-communication/issues/52) for the integration scope.
 
 ## Where to work
 
