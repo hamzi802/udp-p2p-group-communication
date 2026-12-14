@@ -39,6 +39,9 @@ The widgets are defined in C++ in [`apps/peer/peer_qt.cpp`](../apps/peer/peer_qt
 | Download a file | Select the file's row and click **Download selected**. Find the saved path in **Activity** or use the download directory shown under the file list. |
 | Leave the group | Click **Leave**. You can use **Start peer** again without reopening the app. |
 | Pick a port or folder | Open **Advanced settings** before starting. Automatic folders are created under the operating system's Qt app-data location. |
+| Revise the C++ headers and byte counts | Open **Header Reference**. **Wire layout** lists all 15 fields, their offsets, and sizes. Change **Payload bytes** to calculate the encoded datagram size. **Functions and types** explains the packet codec, integer helpers, transport, peer directory, and chat functions. |
+
+The [protocol specification](protocol.md#3-header-48-bytes) is the full reference for the 48-byte wire header. For example, the five-byte text `hello` makes a 53-byte application datagram before the operating system adds its UDP and IP headers.
 
 ## If something goes wrong
 

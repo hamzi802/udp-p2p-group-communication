@@ -1,3 +1,5 @@
+#include "packet.h"
+
 #include <QApplication>
 #include <QClipboard>
 #include <QCloseEvent>
@@ -25,6 +27,7 @@
 #include <QRegularExpression>
 #include <QShortcut>
 #include <QSignalBlocker>
+#include <QSpinBox>
 #include <QStandardPaths>
 #include <QTabWidget>
 #include <QTableWidget>
@@ -35,12 +38,114 @@
 
 namespace {
 
-constexpr int maxInputBytes = 1152;
+constexpr int maxInputBytes = static_cast<int>(Protocol::MAX_PAYLOAD);
 const QRegularExpression readyLine(QStringLiteral(R"(^Peer (\d+) listening on UDP port (\d+)$)"));
 const QRegularExpression chatLine(QStringLiteral(R"(^Peer (\d+): (.*)$)"));
 const QRegularExpression tableHeader(QStringLiteral(R"(^(Active peers|Catalog) \((\d+)\)$)"));
 const QRegularExpression peerLine(QStringLiteral(R"(^(\d+) (\S+)$)"));
 const QRegularExpression fileLine(QStringLiteral(R"(^([0-9a-fA-F]{64}) (.+) size=(\d+) chunks=(\d+/\d+)$)"));
+
+struct WireField {
+    const char* name;
+    std::size_t bytes;
+    const char* purpose;
+};
+
+using PacketHeader = Protocol::PacketHeader;
+constexpr WireField wireFields[] = {
+    {"magic", sizeof(PacketHeader::magic), "Protocol marker 0x5032 (P2)."},
+    {"version", sizeof(PacketHeader::version), "Wire format version. The current version is 1."},
+    {"type", sizeof(PacketHeader::type), "Message kind, such as CHAT, HEARTBEAT, or CHUNK_DATA."},
+    {"flags", sizeof(PacketHeader::flags), "Bits for reliable delivery, valid ACK data, and probes."},
+    {"stream", sizeof(PacketHeader::stream), "0 for control and chat. 1 for bulk file data."},
+    {"window", sizeof(PacketHeader::window), "Available receive slots when ACK data is valid."},
+    {"sender_id", sizeof(PacketHeader::sender_id), "ID of the sending peer."},
+    {"sender_session", sizeof(PacketHeader::sender_session), "Sender's session for this link."},
+    {"receiver_session", sizeof(PacketHeader::receiver_session), "Receiver's session. A new JOIN uses zero."},
+    {"seq", sizeof(PacketHeader::seq), "Sequence number for reliable delivery."},
+    {"ack", sizeof(PacketHeader::ack), "Next reliable sequence the receiver expects."},
+    {"sack", sizeof(PacketHeader::sack), "Bitmap for later packets already received."},
+    {"payload_len", sizeof(PacketHeader::payload_len), "Bytes after the header."},
+    {"reserved", sizeof(PacketHeader::reserved), "Reserved field. Sent as zero."},
+    {"crc32", sizeof(PacketHeader::crc32), "Checksum over the header and payload."},
+};
+
+constexpr std::size_t wireHeaderBytes() {
+    std::size_t total = 0;
+    for (const auto& field : wireFields) total += field.bytes;
+    return total;
+}
+static_assert(wireHeaderBytes() == Protocol::HEADER_SIZE);
+
+QWidget* makeHeaderReference() {
+    auto* reference = new QTabWidget;
+    auto* layoutPage = new QWidget;
+    auto* layout = new QVBoxLayout(layoutPage);
+    auto* summary = new QLabel(QObject::tr("<b>%1-byte header</b> &nbsp;·&nbsp; Up to %2 payload bytes &nbsp;·&nbsp; %3 bytes per datagram")
+                                   .arg(Protocol::HEADER_SIZE).arg(Protocol::MAX_PAYLOAD).arg(Protocol::MAX_DATAGRAM));
+    summary->setWordWrap(true);
+    layout->addWidget(summary);
+    auto* table = new QTableWidget(static_cast<int>(sizeof(wireFields) / sizeof(wireFields[0])), 4);
+    table->setAccessibleName(QObject::tr("Packet header fields and byte counts"));
+    table->setHorizontalHeaderLabels({QObject::tr("Offset"), QObject::tr("Field"), QObject::tr("Bytes"), QObject::tr("Purpose")});
+    table->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    table->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Stretch);
+    table->verticalHeader()->hide();
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    table->setAlternatingRowColors(true);
+    std::size_t offset = 0;
+    int row = 0;
+    for (const auto& field : wireFields) {
+        table->setItem(row, 0, new QTableWidgetItem(QString::number(offset)));
+        table->setItem(row, 1, new QTableWidgetItem(QString::fromLatin1(field.name)));
+        table->setItem(row, 2, new QTableWidgetItem(QString::number(field.bytes)));
+        table->setItem(row, 3, new QTableWidgetItem(QString::fromLatin1(field.purpose)));
+        offset += field.bytes;
+        ++row;
+    }
+    layout->addWidget(table, 1);
+    auto* calculator = new QHBoxLayout;
+    auto* payload = new QSpinBox;
+    payload->setAccessibleName(QObject::tr("Payload byte count"));
+    payload->setRange(0, static_cast<int>(Protocol::MAX_PAYLOAD));
+    payload->setValue(5);
+    auto* total = new QLabel;
+    const auto updateTotal = [total](int bytes) {
+        total->setText(QObject::tr("%1 header + %2 payload = %3 bytes")
+                           .arg(Protocol::HEADER_SIZE).arg(bytes).arg(Protocol::HEADER_SIZE + bytes));
+    };
+    QObject::connect(payload, &QSpinBox::valueChanged, total, updateTotal);
+    updateTotal(payload->value());
+    calculator->addWidget(new QLabel(QObject::tr("Payload bytes")));
+    calculator->addWidget(payload);
+    calculator->addWidget(total, 1);
+    layout->addLayout(calculator);
+    auto* note = new QLabel(QObject::tr("Offsets start at 0. Multi-byte numbers use network byte order. These sizes describe the encoded UDP payload, excluding the operating system's UDP and IP headers."));
+    note->setWordWrap(true);
+    layout->addWidget(note);
+    reference->addTab(layoutPage, QObject::tr("Wire layout"));
+
+    auto* functions = new QTextBrowser;
+    functions->setAccessibleName(QObject::tr("C++ header functions and types"));
+    functions->setHtml(QObject::tr(R"(
+        <h3>packet.h · PacketHeader and Packet</h3>
+        <p><code>encodePacket(packet, output, capacity, outputLength)</code> writes the header and payload to a byte buffer and computes the CRC.</p>
+        <p><code>decodePacket(buffer, length, packet)</code> checks the datagram length, payload length, and CRC before returning the fields. <code>encodeResultText</code> and <code>decodeResultText</code> describe the result.</p>
+        <h3>bytes.h · Integer encoding</h3>
+        <p><code>writeU16</code>, <code>writeU32</code>, and <code>writeU64</code> write 2, 4, and 8 bytes in network order. <code>readU16</code>, <code>readU32</code>, and <code>readU64</code> turn those bytes back into integers.</p>
+        <h3>transport.hpp · How the app sends and receives</h3>
+        <p><code>local_id()</code> returns this peer's ID. <code>send()</code> queues reliable data. <code>send_unreliable()</code> sends packets such as heartbeats. <code>send_to_addr()</code> starts a JOIN to an address. <code>cancel_queued()</code> drops unsent messages on a link and stream. <code>set_callbacks()</code> connects the app to the message and link events.</p>
+        <p><code>PeerId</code> is 4 bytes, while <code>StreamId</code> and <code>MessageType</code> are 1 byte each. <code>NetAddress</code> holds an IP string and a 2-byte port value in memory.</p>
+        <h3>peer_directory.hpp · Active peers</h3>
+        <p><code>find_peer(id)</code> looks up a peer. <code>active_peers()</code> returns a snapshot. The membership implementation also uses <code>upsert_peer</code>, <code>remove_peer</code>, <code>record_heartbeat</code>, and <code>expire_peers</code> to keep that list current.</p>
+        <h3>chat/module.hpp · Group chat</h3>
+        <p><code>send_chat()</code> gives one copy to the sender callback for each other peer. <code>receive_chat()</code> displays the incoming sender ID and message.</p>
+        <p>The 48-byte wire header is written field by field. C++ structs can contain padding, and containers such as strings and vectors hold dynamic data.</p>
+    )"));
+    reference->addTab(functions, QObject::tr("Functions and types"));
+    return reference;
+}
 
 class Workspace final : public QWidget {
 public:
@@ -162,6 +267,7 @@ public:
         fileLayout->addWidget(downloadLocation_);
         tabs->addTab(files, tr("Files"));
         tabs->addTab(activity_, tr("Activity"));
+        tabs->addTab(makeHeaderReference(), tr("Header Reference"));
         body->addWidget(tabs, 1);
         root->addLayout(body, 1);
         notice_->setWordWrap(true);
@@ -247,6 +353,7 @@ private:
             <p>Click <b>Leave</b> to disconnect. If no peers appear, check the host is online, both devices
             are on the same Wi-Fi, and its firewall allows the host's UDP port.
             Use <b>Advanced settings</b> to set a fixed port or choose a data folder.</p>
+            <p>Open <b>Header Reference</b> to revise the packet layout, byte counts and related C++ functions.</p>
         )"));
         layout->addWidget(instructions, 1);
         auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
