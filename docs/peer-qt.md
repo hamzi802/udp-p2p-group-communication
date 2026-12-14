@@ -18,6 +18,8 @@ cmake --build build --target peer_qt --parallel
 
 Once it is built, reopen it from a graphical desktop by running `./build/apps/peer/peer_qt` from the repository root. Click **Quick Guide** in the window header or press **F1** to follow the steps inside the app.
 
+The white-and-blue workspace places Connection beside the tabs in a wide window and above the tabs in a narrow window. Drag the divider to give either panel more room. The connection panel scrolls when space is limited.
+
 ## Open in Qt Creator
 
 1. Choose **File → Open File or Project** and open the repository's top-level `CMakeLists.txt`.

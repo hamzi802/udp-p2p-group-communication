@@ -9,6 +9,8 @@
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFont>
+#include <QFontDatabase>
 #include <QFormLayout>
 #include <QFrame>
 #include <QGroupBox>
@@ -25,9 +27,12 @@
 #include <QProcess>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QResizeEvent>
+#include <QScrollArea>
 #include <QShortcut>
 #include <QSignalBlocker>
 #include <QSpinBox>
+#include <QSplitter>
 #include <QStandardPaths>
 #include <QTabWidget>
 #include <QTableWidget>
@@ -152,7 +157,7 @@ public:
     Workspace() {
         setWindowTitle(tr("Peer Workspace"));
         resize(1100, 720);
-        setMinimumSize(760, 510);
+        setMinimumSize(485, 470);
         auto* root = new QVBoxLayout(this);
         root->setContentsMargins(22, 18, 22, 18);
         root->setSpacing(14);
@@ -171,12 +176,16 @@ public:
         header->addWidget(status_);
         root->addLayout(header);
 
-        auto* body = new QHBoxLayout;
-        body->setSpacing(16);
+        body_ = new QSplitter(Qt::Horizontal);
+        body_->setChildrenCollapsible(false);
+        auto* sidebar = new QScrollArea;
+        sidebar->setWidgetResizable(true);
+        sidebar->setFrameShape(QFrame::NoFrame);
+        sidebar->setMinimumWidth(235);
+        sidebar->setMinimumHeight(125);
         auto* side = new QFrame;
         side->setObjectName(QStringLiteral("sidebar"));
-        side->setMinimumWidth(250);
-        side->setMaximumWidth(330);
+        sidebar->setWidget(side);
         auto* connection = new QVBoxLayout(side);
         connection->setContentsMargins(14, 14, 14, 14);
         connection->setSpacing(9);
@@ -222,7 +231,7 @@ public:
         connection->addWidget(invite_);
         connection->addWidget(heading(tr("Online peers")));
         connection->addWidget(peers_, 1);
-        body->addWidget(side);
+        body_->addWidget(sidebar);
         connect(copy, &QPushButton::clicked, this, [this] {
             const QString endpoint = addresses_->currentData().toString();
             if (endpoint.isEmpty()) return;
@@ -268,8 +277,13 @@ public:
         tabs->addTab(files, tr("Files"));
         tabs->addTab(activity_, tr("Activity"));
         tabs->addTab(makeHeaderReference(), tr("Header Reference"));
-        body->addWidget(tabs, 1);
-        root->addLayout(body, 1);
+        tabs->setUsesScrollButtons(true);
+        tabs->setMinimumHeight(210);
+        body_->addWidget(tabs);
+        body_->setStretchFactor(0, 0);
+        body_->setStretchFactor(1, 1);
+        body_->setSizes({300, 800});
+        root->addWidget(body_, 1);
         notice_->setWordWrap(true);
         notice_->setTextFormat(Qt::PlainText);
         root->addWidget(notice_);
@@ -315,6 +329,16 @@ public:
     }
 
 protected:
+    void resizeEvent(QResizeEvent* event) override {
+        QWidget::resizeEvent(event);
+        if (!body_ || body_->count() < 2) return;
+        const bool compact = event->size().width() < 840;
+        const auto orientation = compact ? Qt::Vertical : Qt::Horizontal;
+        if (body_->orientation() == orientation) return;
+        body_->setOrientation(orientation);
+        body_->setSizes(compact ? QList<int>{190, 490} : QList<int>{285, 755});
+    }
+
     void closeEvent(QCloseEvent* event) override {
         if (process_.state() == QProcess::NotRunning) {
             event->accept();
@@ -560,6 +584,7 @@ private:
     QList<QStringList> rows_;
     int expected_ = 0;
     bool online_ = false, leaving_ = false, closing_ = false;
+    QSplitter* body_ = nullptr;
     QLineEdit *bootstrap_ = new QLineEdit, *port_ = new QLineEdit, *folder_ = new QLineEdit, *message_ = new QLineEdit;
     QPushButton *start_ = new QPushButton(tr("Start peer")), *leave_ = new QPushButton(tr("Leave")),
                 *send_ = new QPushButton(tr("Send")), *share_ = new QPushButton(tr("Share file")),
@@ -581,22 +606,32 @@ int main(int argc, char* argv[]) {
     app.setOrganizationName(QStringLiteral("CNPeer"));
     app.setApplicationName(QStringLiteral("Peer Workspace"));
     app.setStyle(QStringLiteral("Fusion"));
+    const int regularFont = QFontDatabase::addApplicationFont(QStringLiteral(":/peer-fonts/Lato-Regular.ttf"));
+    QFontDatabase::addApplicationFont(QStringLiteral(":/peer-fonts/Lato-Bold.ttf"));
+    if (regularFont >= 0) {
+        QFont font = app.font();
+        font.setFamily(QStringLiteral("Lato"));
+        app.setFont(font);
+    }
     app.setStyleSheet(QStringLiteral(R"(
-        QWidget { background: #111a2d; color: #eaf1ff; font-size: 14px; }
-        QLabel#title { font-size: 27px; font-weight: 750; }
-        QLabel#heading { font-size: 17px; font-weight: 700; }
-        QLabel#status { color: #93e5c1; padding: 6px 12px; background: #23354c; border-radius: 12px; }
-        QFrame#sidebar, QTabWidget::pane { border: 1px solid #334561; border-radius: 10px; }
-        QLineEdit, QPlainTextEdit, QTextBrowser, QListWidget, QTableWidget, QComboBox { background: #0b1425; border: 1px solid #334561; border-radius: 7px; padding: 6px; selection-background-color: #3b5e99; }
-        QLineEdit:focus { border-color: #9abaff; }
-        QPushButton { background: #243552; border: 1px solid #385173; border-radius: 7px; padding: 8px 12px; }
-        QPushButton:hover { background: #334c75; }
-        QPushButton#primary { background: #a8bfff; color: #14223e; font-weight: 700; }
-        QPushButton#primary:hover { background: #c4d4ff; }
-        QPushButton:disabled, QPushButton#primary:disabled { background: #1b2940; color: #8091ad; }
-        QTabBar::tab, QHeaderView::section { background: #1b2a43; padding: 8px 15px; border: 1px solid #334561; }
-        QTabBar::tab:selected { color: #a8bfff; border-bottom: 2px solid #a8bfff; }
-        QGroupBox { border: 1px solid #334561; border-radius: 7px; margin-top: 12px; padding-top: 6px; }
+        QWidget { background: #f3f7fd; color: #17324e; font-size: 14px; }
+        QLabel#title { color: #124596; font-size: 28px; font-weight: 700; }
+        QLabel#heading { color: #124596; font-size: 18px; font-weight: 700; }
+        QLabel#status { color: #164f98; padding: 6px 12px; background: #e4efff; border-radius: 12px; }
+        QFrame#sidebar, QTabWidget::pane { border: 1px solid #c8daf0; border-radius: 10px; }
+        QFrame#sidebar, QFrame#sidebar QLabel { background: #ffffff; }
+        QSplitter::handle { background: #ddeafb; width: 6px; height: 6px; }
+        QLineEdit, QPlainTextEdit, QTextBrowser, QListWidget, QTableWidget, QComboBox, QSpinBox { background: #ffffff; border: 1px solid #b8cce5; border-radius: 7px; padding: 6px; selection-background-color: #dbeaff; selection-color: #17324e; }
+        QTableWidget { alternate-background-color: #eff6ff; }
+        QLineEdit:focus { border-color: #2563c5; }
+        QPushButton { background: #edf4ff; color: #184d92; border: 1px solid #b8cce5; border-radius: 7px; padding: 8px 12px; }
+        QPushButton:hover { background: #e0edff; }
+        QPushButton#primary { background: #1d58b5; color: #ffffff; font-weight: 700; }
+        QPushButton#primary:hover { background: #174897; }
+        QPushButton:disabled, QPushButton#primary:disabled { background: #e7eef8; color: #6b7f98; }
+        QTabBar::tab, QHeaderView::section { background: #eaf2fd; padding: 8px 12px; border: 1px solid #c8daf0; }
+        QTabBar::tab:selected { color: #174f9f; background: #ffffff; border-bottom: 2px solid #2563c5; }
+        QGroupBox { border: 1px solid #b8cce5; border-radius: 7px; margin-top: 12px; padding-top: 6px; }
         QGroupBox::title { subcontrol-origin: margin; left: 6px; padding: 0 4px; }
     )"));
     Workspace window;

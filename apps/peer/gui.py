@@ -88,8 +88,14 @@ class OutputTable:
 
 
 WEB = Path(__file__).resolve().parent / "web"
-ASSETS = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"),
-          "/app.js": ("app.js", "text/javascript")}
+FONTS = WEB.parent / "fonts"
+ASSETS = {
+    "/": (WEB / "index.html", "text/html"),
+    "/style.css": (WEB / "style.css", "text/css"),
+    "/app.js": (WEB / "app.js", "text/javascript"),
+    "/fonts/Lato-Regular.ttf": (FONTS / "Lato-Regular.ttf", "font/ttf"),
+    "/fonts/Lato-Bold.ttf": (FONTS / "Lato-Bold.ttf", "font/ttf"),
+}
 UPLOAD_LIMIT = 1_000_000 * 16_384
 
 
@@ -308,7 +314,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def reply(self, data, kind, status=200):
         self.send_response(status)
-        self.send_header("Content-Type", kind + "; charset=utf-8")
+        self.send_header("Content-Type", kind if kind.startswith("font/") else kind + "; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -337,8 +343,8 @@ class Handler(BaseHTTPRequestHandler):
                 state = self.server.workspace.snapshot()
             self.json_reply(state)
         elif path in ASSETS:
-            name, kind = ASSETS[path]
-            data = (WEB / name).read_bytes()
+            filename, kind = ASSETS[path]
+            data = filename.read_bytes()
             if path == "/":
                 data = data.replace(b"__PEER_TOKEN__", self.server.token.encode())
             self.reply(data, kind)

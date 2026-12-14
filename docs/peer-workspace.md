@@ -14,6 +14,8 @@ python3 apps/peer/gui.py
 
 The launcher prints a URL such as `http://127.0.0.1:39001`. Open the **exact URL it prints** if your browser does not open automatically. Use `--no-browser` to print the URL without trying to launch a tab. If your CMake build directory is different, pass `--peer-bin /path/to/build/apps/peer/peer`.
 
+The white-and-blue layout places Connection above the workspace tabs in small browser windows so the chat and file controls fit the available width.
+
 ## Connect two peers from the GUI
 
 Run `python3 apps/peer/gui.py` on each laptop. On a single computer, run the same command twice in separate terminals and use each launcher's browser URL. The GUI handles the UDP port and creates a separate data directory for each launcher.
