@@ -12,10 +12,11 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Build Docker image
         run: docker build -t udp-p2p-test .
 
       - name: Run tests inside Docker
         run: docker run --rm udp-p2p-test
+
