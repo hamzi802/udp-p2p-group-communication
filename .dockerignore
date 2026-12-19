@@ -1,0 +1,17 @@
+
+.git
+.gitignore
+
+build/
+**/build/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+
+peer-data/
+output/
+
+*.o
+*.a
+*.so
+*.log

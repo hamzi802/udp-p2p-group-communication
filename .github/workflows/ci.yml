@@ -1,20 +1,21 @@
-name: CMake build and tests
+
+name: P2P Application CI
+
 on:
   push:
-    branches: [main]
   pull_request:
-permissions:
-  contents: read
+
 jobs:
   build-and-test:
+    name: Docker Build and Test
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/checkout@v4
-      - name: Install dependencies
-        run: sudo apt-get update && sudo apt-get install -y libssl-dev
-      - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
-      - name: Build
-        run: cmake --build build --parallel 2
-      - name: Test
-        run: ctest --test-dir build --output-on-failure --no-tests=error
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build Docker image
+        run: docker build -t udp-p2p-test .
+
+      - name: Run tests inside Docker
+        run: docker run --rm udp-p2p-test
