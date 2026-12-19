@@ -1,2 +1,3 @@
-# Register behavioral tests here with add_executable() and add_test().
-# Owner: M2. Do not replace real feature checks with placeholder passing tests.
+add_executable(peer_directory_tests peer_directory_tests.cpp)
+target_link_libraries(peer_directory_tests PRIVATE cn::membership)
+add_test(NAME peer_directory_tests COMMAND peer_directory_tests)

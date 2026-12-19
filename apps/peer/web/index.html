@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="peer-token" content="__PEER_TOKEN__">
+  <meta name="color-scheme" content="light">
+  <title>Peer Workspace</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><h1>Peer <span>Workspace</span></h1></div>
+    <span class="status" id="status" data-mode="offline"><i></i><span>Offline</span></span>
+  </header>
+  <main class="layout">
+    <aside class="sidebar" aria-label="Connection and peers">
+      <section class="card connection">
+        <h2>Connection</h2>
+        <form id="connection">
+          <label>Join a group <input name="bootstrap" placeholder="192.168.1.10:4100" aria-describedby="bootstrap-hint"></label>
+          <small id="bootstrap-hint">Paste a peer’s join address, or leave blank to host.</small>
+          <details class="connection-options"><summary>Advanced settings</summary>
+            <label>Local UDP port <input name="port" placeholder="Automatic" inputmode="numeric" aria-describedby="port-hint"></label>
+            <small id="port-hint">Leave blank or use 0 to pick an available port.</small>
+            <label>Data directory <input name="data_dir" placeholder="Automatic"></label>
+          </details>
+          <div class="actions"><button id="start" class="primary">Start peer <span aria-hidden="true">↗</span></button><button id="leave" class="quiet" type="button" disabled>Leave</button></div>
+        </form>
+        <section class="invite" id="invite" aria-label="Share a join address" hidden>
+          <label for="join-address">This peer’s join address</label>
+          <div class="invite-controls"><select id="join-address"></select><button type="button" class="quiet" id="copy-address">Copy</button></div>
+          <small>Send this to a peer on the same Wi-Fi.</small>
+          <p class="data-location" id="data-location"></p>
+        </section>
+      </section>
+      <section class="card peers"><div class="section-head"><h2>Online peers</h2><span class="counter" id="peer-count">0</span></div>
+        <ul id="peers"><li class="empty-inline">No connected peers</li></ul>
+      </section>
+    </aside>
+    <section class="card workspace" aria-label="Peer workspace">
+      <div class="tabs" role="tablist" aria-label="Workspace views">
+        <button type="button" id="tab-chat" role="tab" aria-controls="chat" aria-selected="true">Chat</button>
+        <button type="button" id="tab-files" role="tab" aria-controls="files" aria-selected="false" tabindex="-1">Files <span id="file-count">0</span></button>
+        <button type="button" id="tab-activity" role="tab" aria-controls="activity" aria-selected="false" tabindex="-1">Activity</button>
+      </div>
+      <section class="panel chat" id="chat" role="tabpanel" aria-labelledby="tab-chat">
+        <div class="panel-head"><h2>Group chat</h2><span class="muted">Visible to connected peers</span></div>
+        <div id="messages" class="messages" role="log" aria-label="Chat messages" tabindex="0"><p class="empty">Start a peer to send a message.</p></div>
+        <form id="composer" class="composer">
+          <label class="sr-only" for="message">Message</label><input id="message" placeholder="Write a message…" autocomplete="off" disabled>
+          <button id="send" class="primary" disabled>Send <span aria-hidden="true">↑</span></button>
+        </form>
+      </section>
+      <section class="panel files" id="files" role="tabpanel" aria-labelledby="tab-files" hidden>
+        <div class="panel-head file-head"><div><h2>Shared files</h2><p class="muted">Downloads go into your peer’s <code>downloads/</code> directory.</p></div>
+          <div class="file-actions"><button id="refresh" class="quiet" type="button" disabled>Refresh</button><button id="pick" class="primary" type="button" disabled>Share file</button></div>
+          <input type="file" id="upload" hidden>
+        </div>
+        <details><summary>Share from a local path</summary><form id="path-form"><label class="sr-only" for="path">Local file path</label><input id="path" placeholder="/home/you/file.pdf" required disabled><button id="share-path" class="quiet" disabled>Share path</button></form></details>
+        <div class="table-wrap"><table><thead><tr><th scope="col">File</th><th scope="col">Size</th><th scope="col">Chunks</th><th scope="col"><span class="sr-only">Action</span></th></tr></thead><tbody id="file-list"></tbody></table></div>
+        <p id="files-empty" class="empty">Files shared by the group will appear here.</p>
+      </section>
+      <section class="panel activity" id="activity" role="tabpanel" aria-labelledby="tab-activity" hidden>
+        <div class="panel-head"><h2>Peer activity</h2><span class="muted">Connection and transfer messages</span></div>
+        <ul id="activity-log" role="log" aria-label="Peer activity" tabindex="0"><li class="empty">Peer events will appear here.</li></ul>
+      </section>
+      <footer id="notice" role="status">Start a peer to join or create a group.</footer>
+    </section>
+  </main>
+</body>
+</html>

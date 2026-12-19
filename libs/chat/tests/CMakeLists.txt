@@ -1,2 +1,3 @@
-# Register behavioral tests here with add_executable() and add_test().
-# Owner: M2. Do not replace real feature checks with placeholder passing tests.
+add_executable(chat_tests chat_tests.cpp)
+target_link_libraries(chat_tests PRIVATE cn::chat)
+add_test(NAME chat_fans_out_to_other_peers COMMAND chat_tests)

@@ -62,6 +62,13 @@ void ChunkScheduler::markDone(ChunkId chunk) {
     if (chunk < chunks_.size()) chunks_[chunk].state = State::Done;
 }
 
+void ChunkScheduler::requeue(ChunkId chunk) {
+    if (chunk >= chunks_.size()) return;
+    Chunk& c = chunks_[chunk];
+    if (c.state != State::InFlight) return;
+    c.state = State::Pending;
+}
+
 void ChunkScheduler::retryElsewhere(ChunkId chunk) {
     if (chunk >= chunks_.size()) return;
     Chunk& c = chunks_[chunk];
