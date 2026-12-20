@@ -1,6 +1,13 @@
-# EC360 Software Engineering diagrams
+# EC360 Software Engineering project documentation
 
-These diagrams describe the UDP peer-to-peer group chat and file-sharing application on the GUI branch. Each diagram is editable Mermaid inside Markdown and renders in GitHub. The CLI peer is the core executable. The Qt desktop app and browser workspace are optional front ends.
+These documents describe the UDP peer-to-peer group chat and file-sharing application on the GUI branch. The diagrams are editable Mermaid inside Markdown and render on GitHub. The CLI peer is the core executable. The Qt desktop app and browser workspace are optional front ends.
+
+## Requirements and use cases
+
+- [Software Requirements Specification](requirements.md)
+- [Detailed use case descriptions](use-cases.md)
+
+## Architecture diagrams
 
 | Architectural view | Diagrams | What to look for |
 | --- | --- | --- |
