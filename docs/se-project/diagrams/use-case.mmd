@@ -1,0 +1,26 @@
+flowchart LR
+    User["Actor: Local participant"]
+    Remote["Actor: Remote peer process"]
+    subgraph Boundary["System boundary: Local P2P peer"]
+        Host(["Start a peer"])
+        Join(["Join using a peer address"])
+        List(["List active peers"])
+        Chat(["Send and receive group chat"])
+        Share(["Share a file"])
+        Browse(["Browse the file catalog"])
+        Download(["Retrieve a file"])
+        Leave(["Leave the group"])
+    end
+    User --- Host
+    User --- Join
+    User --- List
+    User --- Chat
+    User --- Share
+    User --- Browse
+    User --- Download
+    User --- Leave
+    Join --- Remote
+    Chat --- Remote
+    Share --- Remote
+    Download --- Remote
+    Leave --- Remote

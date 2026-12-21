@@ -1,0 +1,15 @@
+stateDiagram-v2
+    state "No established link" as NoLink
+    state "Handshake pending" as Joining
+    state "Link alive" as Alive
+    state "Link failed or removed" as Failed
+
+    [*] --> NoLink
+    NoLink --> Joining: Local JOIN or inbound JOIN
+    Joining --> Joining: Retry while pending
+    Joining --> NoLink: Handshake attempt expires
+    Joining --> Alive: Valid WELCOME on joiner or HELLO on responder
+    Alive --> Alive: Exchange traffic and refresh membership
+    Alive --> Failed: LEAVE, heartbeat expiry, or transport failure
+    Failed --> Joining: Start a fresh handshake
+    Failed --> [*]: Stop tracking peer
