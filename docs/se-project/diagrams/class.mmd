@@ -1,0 +1,74 @@
+classDiagram
+    direction TB
+    class PeerApp {
+        +run() int
+        -on_link_established(peer)
+        -on_link_failed(peer, reason)
+    }
+    class ReliableTransport {
+        +pollOnce()
+    }
+    class PeerDirectory {
+        +active_peers()
+        +find_peer(id)
+        +record_heartbeat(id, counter, now)
+    }
+    class FileStore {
+        +share_file(path)
+        +catalog()
+    }
+    class ChunkStore
+    class FileTransfer {
+        +fetch_chunk(source, key, expected_size, completion)
+    }
+    class DownloadJob {
+        +start(callback)
+        +onPeerDown(id)
+        +cancel()
+    }
+    class ChunkScheduler
+    class OutputWriter
+    class DownloadFetcher
+    class StoragePeerDirectory
+    class ITransport {
+        <<interface>>
+    }
+    class IPeerDirectory {
+        <<interface>>
+    }
+    class IStoragePeerDirectory {
+        <<interface>>
+    }
+    class IChunkFetcher {
+        <<interface>>
+    }
+    class IChunkStore {
+        <<interface>>
+    }
+
+    PeerApp *-- ReliableTransport
+    PeerApp *-- PeerDirectory
+    PeerApp *-- FileStore
+    PeerApp *-- FileTransfer
+    PeerApp *-- "0..*" DownloadJob
+    PeerApp *-- DownloadFetcher
+    PeerApp *-- StoragePeerDirectory
+    ReliableTransport ..|> ITransport
+    PeerDirectory ..|> IPeerDirectory
+    StoragePeerDirectory ..|> IStoragePeerDirectory
+    StoragePeerDirectory --> PeerDirectory
+    FileStore ..|> IChunkStore
+    ChunkStore ..|> IChunkStore
+    FileTransfer ..|> IChunkFetcher
+    DownloadFetcher ..|> IChunkFetcher
+    DownloadFetcher --> FileStore
+    DownloadFetcher ..> IChunkFetcher : delegates remote fetches
+    FileStore *-- ChunkStore
+    FileStore ..> IStoragePeerDirectory
+    FileStore ..> IChunkFetcher
+    FileStore ..> ITransport
+    FileTransfer ..> ITransport
+    FileTransfer ..> IChunkStore
+    DownloadJob *-- ChunkScheduler
+    DownloadJob *-- OutputWriter
+    DownloadJob ..> IChunkFetcher
