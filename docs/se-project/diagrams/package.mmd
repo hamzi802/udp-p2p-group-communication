@@ -1,0 +1,19 @@
+flowchart TD
+    App["apps/peer: peer CLI"]
+    subgraph Libraries["libs"]
+        RUDP["rudp"]
+        Member["membership"]
+        Chat["chat"]
+        Store["filestore"]
+        Transfer["filetransfer"]
+        Hash["hashing"]
+        Common["common: shared interfaces and types"]
+    end
+    App --> RUDP & Member & Chat & Store & Transfer & Common
+    Chat --> Member & Common
+    Member --> Common
+    RUDP --> Common
+    Store --> Hash & Common
+    Transfer --> Hash & Common
+    Hash --> Common
+    Hash --> OpenSSL["OpenSSL Crypto"]
