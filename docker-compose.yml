@@ -1,0 +1,87 @@
+services:
+  peer1:
+    image: udp-p2p-test
+    container_name: peer1
+    command:
+      - ./build/apps/peer/peer
+      - --port
+      - "8000"
+      - --data-dir
+      - /data
+    stdin_open: true
+    tty: true
+    volumes:
+      - peer1-data:/data
+    networks:
+      p2p-network:
+        ipv4_address: 172.28.0.2
+
+  peer2:
+    image: udp-p2p-test
+    container_name: peer2
+    command:
+      - ./build/apps/peer/peer
+      - --port
+      - "8000"
+      - --data-dir
+      - /data
+      - --bootstrap
+      - 172.28.0.2:8000
+    stdin_open: true
+    tty: true
+    volumes:
+      - peer2-data:/data
+    networks:
+      p2p-network:
+        ipv4_address: 172.28.0.3
+
+  peer3:
+    image: udp-p2p-test
+    container_name: peer3
+    command:
+      - ./build/apps/peer/peer
+      - --port
+      - "8000"
+      - --data-dir
+      - /data
+      - --bootstrap
+      - 172.28.0.2:8000
+    stdin_open: true
+    tty: true
+    volumes:
+      - peer3-data:/data
+    networks:
+      p2p-network:
+        ipv4_address: 172.28.0.4
+
+  peer4:
+    image: udp-p2p-test
+    container_name: peer4
+    command:
+      - ./build/apps/peer/peer
+      - --port
+      - "8000"
+      - --data-dir
+      - /data
+      - --bootstrap
+      - 172.28.0.3:8000
+    stdin_open: true
+    tty: true
+    volumes:
+      - peer4-data:/data
+    networks:
+      p2p-network:
+        ipv4_address: 172.28.0.5
+
+networks:
+  p2p-network:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
+
+volumes:
+  peer1-data:
+  peer2-data:
+  peer3-data:
+  peer4-data:
