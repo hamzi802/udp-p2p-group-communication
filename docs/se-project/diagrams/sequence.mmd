@@ -1,0 +1,20 @@
+sequenceDiagram
+    actor User as Participant
+    participant J as Joining peer
+    participant A as Reachable peer
+    participant B as Another peer
+    User->>J: Start with bootstrap IP and UDP port
+    J->>A: JOIN (stream 0, unreliable)
+    A-->>J: WELCOME with 8-byte cookie
+    J->>A: HELLO echoing cookie (stream 0, reliable)
+    A->>A: Validate cookie and install link
+    A-->>J: ACK for HELLO
+    J->>A: PEER_LIST_REQUEST
+    A-->>J: PEER_LIST_PAGE with active endpoints
+    opt Previously unknown peer B is listed
+        J->>B: JOIN
+        B-->>J: WELCOME
+        J->>B: HELLO
+        B-->>J: ACK
+    end
+    Note over J,B: The peers exchange catalog and availability messages over established links.
