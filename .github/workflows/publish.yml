@@ -1,0 +1,41 @@
+
+name: Publish Docker Image
+
+on:
+  push:
+    branches:
+      - container
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: hamzi802/udp-p2p-group-communication
+
+jobs:
+  publish:
+    name: Build and Publish to GHCR
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@65b78e6e13532edd9afa3aa52ac7964289d1a9c1
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@f2a1d5e99d037542a71f64918e516c093c6f3fc4
+        with:
+          context: .
+          push: true
+          tags: |
+            ghcr.io/hamzi802/udp-p2p-group-communication:latest
+            ghcr.io/hamzi802/udp-p2p-group-communication:${{ github.sha }}
