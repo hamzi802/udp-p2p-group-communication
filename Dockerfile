@@ -30,3 +30,4 @@ RUN ctest --test-dir build --output-on-failure
 
 # Run tests again whenever the container starts
 CMD ["ctest", "--test-dir", "build", "--output-on-failure"]
+ENTRYPOINT ["/app/build/apps/peer/peer"]
